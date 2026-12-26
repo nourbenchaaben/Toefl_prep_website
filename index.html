@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TOEFL 2026 Trainer</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;700;800;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <a class="brand" href="index.html"><span class="owl">🦉</span> TOEFL Trainer</a>
+  <span class="stat fire">🔥 <span id="stat-streak">0</span></span>
+  <span class="stat bolt">⚡ <span id="stat-xp">0</span></span>
+  <span class="stat book">📚 <span id="global-progress">0/12</span></span>
+  <nav class="nav">
+    <a href="index.html" data-page="home" class="on">Home</a>
+    <a href="guide.html" data-page="guide">Test Guide</a>
+    <a href="resources.html" data-page="resources">Resources</a>
+  </nav>
+</header>
+
+<main class="wrap">
+  <div class="hero">
+    <h1>New TOEFL iBT (2026) Trainer 🦉</h1>
+    <p>Practice every official task type from the redesigned test — Complete the Words, Build a Sentence,
+       Listen &amp; Repeat, and all 12 tasks — in short, gamified lessons built from ETS's official materials.</p>
+    <div class="goal-card">
+      <div class="goal-head"><span>Daily goal</span><span id="goal-label">0 / 50 XP today</span></div>
+      <div class="goal-bar"><div id="goal-fill"></div></div>
+    </div>
+  </div>
+
+  <div id="skills"></div>
+
+  <p class="foot">Built from the official ETS 2026 task specifications and lesson plans.
+    Progress is saved in your browser · <a href="#" id="reset-link">reset progress</a></p>
+</main>
+
+<script src="js/content.js"></script>
+<script src="js/store.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
