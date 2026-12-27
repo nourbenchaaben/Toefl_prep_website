@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="description" content="Placement, targeted practice, and a realistic final mock for the redesigned TOEFL iBT test.">
 <title>TOEFL 2026 Trainer</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;700;800;900&display=swap" rel="stylesheet">
@@ -22,20 +23,63 @@
   </nav>
 </header>
 
-<main class="wrap">
+<main class="wrap journey-wrap">
   <div class="hero">
-    <h1>New TOEFL iBT (2026) Trainer 🦉</h1>
-    <p>Practice every official task type from the redesigned test — Complete the Words, Build a Sentence,
-       Listen &amp; Repeat, and all 12 tasks — in short, gamified lessons built from ETS's official materials.</p>
+    <h1>Your path to TOEFL test day 🦉</h1>
+    <p>Find your starting level, practice the skills that need work, then take a realistic final mock.
+       Every lesson covers the redesigned TOEFL iBT format used from January 21, 2026.</p>
     <div class="goal-card">
       <div class="goal-head"><span>Daily goal</span><span id="goal-label">0 / 50 XP today</span></div>
       <div class="goal-bar"><div id="goal-fill"></div></div>
     </div>
   </div>
 
-  <div id="skills"></div>
+  <section class="journey" id="journey" aria-labelledby="journey-title">
+    <div class="section-heading">
+      <h2 id="journey-title">Your 3-step study plan</h2>
+      <p>Complete the steps in order. Your progress is saved on this device.</p>
+    </div>
+    <div class="journey-grid">
+      <article class="journey-card step-placement" id="placement-card">
+        <div class="step-top"><span class="step-number">1</span><span class="step-status" id="placement-status">Start here</span></div>
+        <div class="step-icon">🧭</div>
+        <h3>Placement check</h3>
+        <p>A short baseline using the existing question bank. Get a level for each section and a personal study order.</p>
+        <div class="step-meta" id="placement-meta">About 26 minutes · unofficial</div>
+        <a class="btn-primary journey-action" id="placement-action" href="exam.html?mode=placement">Start placement</a>
+      </article>
 
-  <p class="foot">Built from the official ETS 2026 task specifications and lesson plans.
+      <article class="journey-card step-practice" id="practice-card">
+        <div class="step-top"><span class="step-number">2</span><span class="step-status" id="practice-status">Build your level</span></div>
+        <div class="step-icon">📈</div>
+        <h3>Targeted practice</h3>
+        <p>Follow the recommended order, replay difficult tasks, and earn at least two stars in every lesson.</p>
+        <div class="mastery-line"><span>Practice mastery</span><b id="mastery-label">0%</b></div>
+        <div class="goal-bar mastery-bar"><div id="mastery-fill"></div></div>
+        <div class="step-meta" id="practice-meta">Placement not completed yet</div>
+        <a class="btn-primary journey-action" id="practice-action" href="#practice-section">Choose a lesson</a>
+      </article>
+
+      <article class="journey-card step-final" id="final-card">
+        <div class="step-top"><span class="step-number">3</span><span class="step-status" id="final-status">Locked</span></div>
+        <div class="step-icon">🏁</div>
+        <h3>Realistic final mock</h3>
+        <p>Test-style screens, module timers, adaptive Reading and Listening, and all 12 task types.</p>
+        <div class="step-meta" id="final-requirements">Complete placement + earn 2★ in all 12 lessons</div>
+        <a class="btn-primary journey-action" id="final-action" href="exam.html?mode=final" aria-disabled="true">Final mock locked</a>
+      </article>
+    </div>
+  </section>
+
+  <section id="practice-section" aria-labelledby="practice-title">
+    <div class="section-heading practice-heading">
+      <h2 id="practice-title">Practice path</h2>
+      <p id="practice-summary">All 12 official task types · replay any lesson to improve your stars</p>
+    </div>
+    <div id="skills"></div>
+  </section>
+
+  <p class="foot">Practice materials are original and unofficial; this site is not affiliated with ETS.
     Progress is saved in your browser · <a href="#" id="reset-link">reset progress</a></p>
 </main>
 

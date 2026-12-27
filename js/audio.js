@@ -4,12 +4,16 @@ const AudioKit = (() => {
   let currentClip = null;
 
   /* ---------- MP3 clips (the 10 recorded voice files) ---------- */
-  function playClip(src, onend) {
+  function playClip(src, onend, onerror) {
     stopAll();
     currentClip = new Audio(src);
     if (onend) currentClip.addEventListener("ended", onend);
-    return currentClip.play().catch(() => {
-      if (onend) onend();
+    return currentClip.play().then(() => true).catch(() => {
+      // Legacy practice lessons provide only onend and should continue on error.
+      // Exam mode provides onerror so a failed clip is never marked as heard.
+      if (onerror) onerror();
+      else if (onend) onend();
+      return false;
     });
   }
 

@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="description" content="Unofficial TOEFL placement check and realistic final mock with test-style timing and screens.">
+<title>Exam · TOEFL Trainer</title>
+<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/exam.css">
+</head>
+<body class="exam-body">
+<a class="exam-skip-link" href="#exam-stage">Skip to question</a>
+<header class="exam-top hidden" id="exam-top">
+  <div class="exam-top-left">
+    <button class="exam-exit" id="exam-quit" type="button" aria-label="Exit exam">✕</button>
+    <span class="exam-mode-badge" id="exam-mode-badge">Placement</span>
+  </div>
+  <div class="exam-top-center">
+    <strong id="exam-section-label">Reading</strong>
+    <span id="exam-module-label">Module 1</span>
+  </div>
+  <div class="exam-top-right">
+    <span class="exam-time-label" id="exam-time-label">Time remaining</span>
+    <span class="exam-timer" id="exam-timer">00:00</span>
+  </div>
+</header>
+<div class="exam-progress-track hidden" id="exam-progress-track"><div id="exam-progress-fill"></div></div>
+
+<main class="exam-stage" id="exam-stage" tabindex="-1"></main>
+
+<footer class="exam-footer hidden" id="exam-footer">
+  <span class="exam-progress-label" id="exam-progress-label"></span>
+  <button class="exam-next" id="exam-next" type="button">Continue</button>
+</footer>
+<div class="exam-sr-only" id="exam-announcer" aria-live="polite"></div>
+<noscript><p class="exam-noscript">JavaScript is required to run the placement check and final mock.</p></noscript>
+
+<script src="js/content.js"></script>
+<script src="js/exam-content.js"></script>
+<script src="js/store.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/exam.js"></script>
+</body>
+</html>

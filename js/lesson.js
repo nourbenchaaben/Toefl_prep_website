@@ -18,6 +18,8 @@
   const chip = $("#task-chip");
 
   let mistakes = 0;
+  // Productive tasks add 0–1 self-check ratings; objective lessons leave this empty.
+  const selfRatings = [];
   let unit = 0;
   let unitsTotal = 1;
   let doneUnits = 0;
@@ -454,7 +456,13 @@
     row.appendChild(next);
     card.appendChild(row);
     stage.appendChild(card);
-    next.addEventListener("click", () => { bumpProgress(); onDone(); });
+    next.addEventListener("click", () => {
+      const boxes = Array.from(list.querySelectorAll("input[type='checkbox']"));
+      const checked = boxes.filter(box => box.checked).length;
+      selfRatings.push(boxes.length ? checked / boxes.length : 0);
+      bumpProgress();
+      onDone();
+    });
   }
 
   /* --- Listen & Repeat --- */
@@ -523,10 +531,11 @@
     function showRate() {
       rate.classList.remove("hidden");
       rate.innerHTML = "";
-      [["Perfect ✓", 0], ["Close ~", 0], ["Missed ✗", 1]].forEach(([labelText, miss]) => {
+      [["Perfect ✓", 0, 1], ["Close ~", 0, 0.5], ["Missed ✗", 1, 0]].forEach(([labelText, miss, score]) => {
         const b = el("button", "opt small", labelText);
         b.addEventListener("click", () => {
           if (miss) mistakes++;
+          selfRatings.push(score);
           bumpProgress();
           onDone();
         });
@@ -586,7 +595,7 @@
         recStatus.textContent = "🎤 Recording unavailable — answer aloud anyway.";
         rec.classList.add("hidden");
         next.classList.remove("hidden");
-        bumpProgress();
+        // The Next question handler records progress once, just like recorded answers.
         return;
       }
       rec.disabled = true;
@@ -625,25 +634,36 @@
       card.appendChild(el("div", "rubric-row", `<b>${r.band}</b> — ${r.desc}`));
     });
     const sel = el("select", "band-select");
+    const placeholder = el("option", "", "Choose your rating");
+    placeholder.value = "";
+    sel.appendChild(placeholder);
     for (let b = 5; b >= 0; b--) {
       const o = el("option", "", `${b} / 5`);
       o.value = b;
       sel.appendChild(o);
     }
+    sel.value = "";
     card.appendChild(el("p", "hint-text", "Your estimated band:"));
     card.appendChild(sel);
     const row = el("div", "row-actions");
     const fin = el("button", "btn-primary", "Finish lesson");
+    fin.disabled = true;
     row.appendChild(fin); card.appendChild(row);
     stage.appendChild(card);
-    fin.addEventListener("click", onDone, { once: true });
+    sel.addEventListener("change", () => { fin.disabled = sel.value === ""; });
+    fin.addEventListener("click", () => {
+      if (sel.value === "") return;
+      selfRatings.push(Number(sel.value) / 5);
+      onDone();
+    }, { once: true });
   }
 
   /* ------------------------------------------------ finish */
   function finish() {
     AudioKit.stopAll();
-    const res = Store.completeLesson(skillId, lessonId, lesson.xp, mistakes);
-    const stars = Store.state.done[lessonId].stars;
+    const selfAverage = selfRatings.length ? selfRatings.reduce((sum, score) => sum + score, 0) / selfRatings.length : null;
+    const res = Store.completeLesson(skillId, lessonId, lesson.xp, mistakes, selfAverage);
+    const stars = res.stars;
     chip.textContent = "Lesson complete";
     setProgress(unitsTotal, unitsTotal);
     stage.innerHTML = "";
@@ -651,9 +671,12 @@
     card.appendChild(el("div", "finish-stars", "★".repeat(stars) + `<span class="dim">` + "★".repeat(3 - stars) + "</span>"));
     card.appendChild(el("h2", "", "Lesson complete!"));
     card.appendChild(el("p", "finish-xp", `+${res.xpEarned} XP ${res.firstTime ? "" : "(replay)"}`));
-    card.appendChild(el("p", "hint-text", mistakes === 0
-      ? "Perfect run — no mistakes. That's exactly how the real section feels."
-      : `${mistakes} mistake${mistakes > 1 ? "s" : ""} — replay the lesson to go for 3 stars.`));
+    const feedback = selfAverage !== null && selfAverage < 0.75
+      ? `Self-check average: ${Math.round(selfAverage * 100)}% — review the rubric and replay to improve your mastery.`
+      : mistakes === 0
+        ? "Perfect run — no mistakes. That's exactly how the real section feels."
+        : `${mistakes} mistake${mistakes > 1 ? "s" : ""} — replay the lesson to go for 3 stars.`;
+    card.appendChild(el("p", "hint-text", feedback));
     const row = el("div", "row-actions center");
     const lessons = skill.lessons;
     const li = lessons.findIndex(l => l.id === lessonId);

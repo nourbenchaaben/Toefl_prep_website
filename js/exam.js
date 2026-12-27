@@ -1,0 +1,1383 @@
+/* Placement + final mock engine.
+   A static, local-only exam player with module timers, two-stage routing,
+   test-style renderers, and transparent self-scoring for productive tasks. */
+(() => {
+  "use strict";
+
+  const params = new URLSearchParams(location.search);
+  const mode = params.get("mode") === "final" ? "final" : "placement";
+  const exam = EXAM_CONTENT[mode];
+  const $ = selector => document.querySelector(selector);
+  const stage = $("#exam-stage");
+  const top = $("#exam-top");
+  const footer = $("#exam-footer");
+  const progressTrack = $("#exam-progress-track");
+  const progressFill = $("#exam-progress-fill");
+  const nextBtn = $("#exam-next");
+  const progressLabel = $("#exam-progress-label");
+  const timerEl = $("#exam-timer");
+  const timeLabel = $("#exam-time-label");
+
+  if (!exam) { location.href = "index.html"; return; }
+
+  const modules = [];
+  exam.sections.forEach((section, sectionIndex) => {
+    section.modules.forEach((module, moduleIndex) => {
+      modules.push({ section: section, sectionIndex: sectionIndex, module: module, moduleIndex: moduleIndex, screens: null, route: null });
+    });
+  });
+
+  let answers = {};
+  let moduleIndex = 0;
+  let screenIndex = 0;
+  let current = null;
+  let currentEntry = null;
+  let moduleTimer = null;
+  let moduleDeadline = 0;
+  let remaining = 0;
+  let transitioning = false;
+  let started = false;
+  let finished = false;
+
+  function el(tag, className, html) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (html !== undefined) node.innerHTML = html;
+    return node;
+  }
+
+  function clearStage() { stage.innerHTML = ""; }
+  function showChrome() {
+    top.classList.remove("hidden");
+    footer.classList.remove("hidden");
+    progressTrack.classList.remove("hidden");
+  }
+  function hideChrome() {
+    top.classList.add("hidden");
+    footer.classList.add("hidden");
+    progressTrack.classList.add("hidden");
+  }
+  function formatTime(seconds) {
+    const safe = Math.max(0, seconds);
+    return String(Math.floor(safe / 60)).padStart(2, "0") + ":" + String(safe % 60).padStart(2, "0");
+  }
+  function setNext(label, disabled) {
+    nextBtn.textContent = label || "Continue";
+    nextBtn.disabled = !!disabled;
+  }
+  function announce(text) { $("#exam-announcer").textContent = text; }
+
+  function updateTop(entry) {
+    $("#exam-mode-badge").textContent = mode === "final" ? "Final mock" : "Placement";
+    $("#exam-section-label").textContent = entry.section.title;
+    $("#exam-module-label").textContent = entry.module.title;
+  }
+
+  function updateTimer() {
+    timerEl.textContent = formatTime(remaining);
+    timerEl.classList.toggle("low", remaining <= 60 && remaining > 0);
+  }
+
+  function stopModuleTimer() {
+    if (moduleTimer) clearInterval(moduleTimer);
+    moduleTimer = null;
+    moduleDeadline = 0;
+  }
+
+  function startModuleTimer() {
+    stopModuleTimer();
+    if (!currentEntry.module.seconds) {
+      timeLabel.textContent = "Practice only";
+      timerEl.textContent = "Untimed";
+      timerEl.classList.remove("low");
+      return;
+    }
+    remaining = currentEntry.module.seconds;
+    // Use a wall-clock deadline so background-tab throttling cannot extend the exam.
+    moduleDeadline = Date.now() + remaining * 1000;
+    timeLabel.textContent = "Time remaining";
+    updateTimer();
+    moduleTimer = setInterval(() => {
+      remaining = Math.max(0, Math.ceil((moduleDeadline - Date.now()) / 1000));
+      updateTimer();
+      if (remaining <= 0) {
+        stopModuleTimer();
+        if (!transitioning) {
+          transitioning = true;
+          finishModule(true);
+          transitioning = false;
+        }
+      }
+    }, 250);
+  }
+
+  function record(screen, result) {
+    answers[screen.key] = Object.assign({
+      key: screen.key,
+      moduleId: screen.moduleId,
+      sectionId: screen.sectionId,
+      taskId: screen.taskId,
+      kind: screen.kind
+    }, result);
+  }
+
+  function collectCurrent() {
+    if (!current || current.collected) return;
+    current.collected = true;
+    try { current.collect(); } catch (e) { console.error("Could not collect answer", e); }
+  }
+
+  function cleanupCurrent() {
+    if (!current || current.cleaned) return;
+    current.cleaned = true;
+    try { current.cleanup(); } catch (e) { console.error("Could not clean up screen", e); }
+  }
+
+  function handleNext() {
+    if (!current || nextBtn.disabled || transitioning) return;
+    if (!current.validate()) return;
+    transitioning = true;
+    collectCurrent();
+    cleanupCurrent();
+    if (screenIndex < currentEntry.screens.length - 1) {
+      screenIndex++;
+      showScreen();
+    } else {
+      finishModule(false);
+    }
+    transitioning = false;
+  }
+
+  function prepareScreen(screen) {
+    current = {
+      screen: screen,
+      collected: false,
+      cleaned: false,
+      collect: () => {},
+      validate: () => true,
+      cleanup: () => { AudioKit.stopAll(); }
+    };
+    nextBtn.onclick = handleNext;
+  }
+
+  function entryScore(entry) {
+    const results = Object.values(answers).filter(answer => answer.moduleId === entry.module.id && answer.possible > 0);
+    const possible = results.reduce((sum, answer) => sum + answer.possible, 0);
+    const correct = results.reduce((sum, answer) => sum + (answer.correct || 0), 0);
+    return possible ? correct / possible : 0;
+  }
+
+  function expandTasks(tasks, entry) {
+    const screens = [];
+    const base = { moduleId: entry.module.id, sectionId: entry.section.id };
+    tasks.forEach(task => {
+      const taskBase = Object.assign({ taskId: task.id, task: task }, base);
+      const add = (kind, suffix, extra) => {
+        const screen = Object.assign({ kind: kind, key: entry.module.id + ":" + task.id + ":" + suffix }, taskBase, extra || {});
+        screens.push(screen);
+      };
+      switch (task.type) {
+        case "complete-words":
+          add("words", "text");
+          break;
+        case "reading":
+          task.questions.forEach((question, index) => add(question.type === "sentence" ? "sentence" : "mcq", "q" + index, { question: question, questionIndex: index }));
+          break;
+        case "listen-choose":
+          task.items.forEach((item, index) => add("choose", "i" + index, { item: item, itemIndex: index }));
+          break;
+        case "listening":
+          add("listen", "audio", { counts: false });
+          task.questions.forEach((question, index) => add("mcq", "q" + index, { question: question, questionIndex: index }));
+          break;
+        case "build-sentence":
+          task.items.forEach((item, index) => add("build", "i" + index, { item: item, itemIndex: index }));
+          break;
+        case "email":
+          add("email", "response");
+          break;
+        case "discussion":
+          add("discussion", "response");
+          break;
+        case "listen-repeat":
+          task.sentences.forEach((sentence, index) => add("repeat", "s" + index, { sentence: sentence, sentenceIndex: index }));
+          break;
+        case "interview":
+          add("interview-intro", "intro", { counts: false });
+          task.questions.forEach((question, index) => add("interview", "q" + index, { question: question, questionIndex: index }));
+          break;
+        case "writing-self":
+          add("writing-self", "review", { counts: false });
+          break;
+        case "speaking-self":
+          add("speaking-self", "review", { counts: false });
+          break;
+      }
+    });
+    return screens;
+  }
+
+  function prepareEntry(entry) {
+    if (entry.screens) return;
+    let tasks = entry.module.tasks.slice();
+    if (entry.module.variantTasks) {
+      const index = modules.indexOf(entry);
+      const previous = index > 0 ? modules[index - 1] : null;
+      const route = previous && previous.section.id === entry.section.id && entryScore(previous) >= 0.60 ? "challenge" : "standard";
+      entry.route = route;
+      tasks = tasks.concat(entry.module.variantTasks[route] || []);
+    }
+    entry.screens = expandTasks(tasks, entry);
+  }
+
+  function updateProgress() {
+    const screens = currentEntry.screens;
+    const screen = screens[screenIndex];
+    const counted = screens.filter(item => item.counts !== false);
+    const position = counted.indexOf(screen);
+    if (screen.counts === false) {
+      progressLabel.textContent = screen.kind === "listen" ? "Listen once" : screen.kind === "interview-intro" ? "Interview directions" : "Practice self-check";
+    } else if (["words", "email", "discussion"].includes(screen.kind)) {
+      progressLabel.textContent = screen.task.title;
+    } else {
+      progressLabel.textContent = `Question ${position + 1} of ${counted.length}`;
+    }
+    progressFill.style.width = ((screenIndex + 1) / screens.length * 100) + "%";
+  }
+
+  function showScreen() {
+    cleanupCurrent();
+    const screen = currentEntry.screens[screenIndex];
+    prepareScreen(screen);
+    clearStage();
+    showChrome();
+    updateTop(currentEntry);
+    updateProgress();
+    document.title = (screen.task.title || currentEntry.section.title) + " · TOEFL Trainer";
+    announce(screen.task.title || currentEntry.section.title);
+
+    switch (screen.kind) {
+      case "words": renderWords(screen); break;
+      case "mcq":
+      case "sentence": renderMCQ(screen); break;
+      case "choose": renderChoose(screen); break;
+      case "listen": renderListen(screen); break;
+      case "build": renderBuild(screen); break;
+      case "email": renderEmail(screen); break;
+      case "discussion": renderDiscussion(screen); break;
+      case "repeat": renderRepeat(screen); break;
+      case "interview-intro": renderInterviewIntro(screen); break;
+      case "interview": renderInterview(screen); break;
+      case "writing-self": renderWritingSelf(screen); break;
+      case "speaking-self": renderSpeakingSelf(screen); break;
+      default: setNext("Continue", false);
+    }
+  }
+
+  function showDirection() {
+    cleanupCurrent();
+    stopModuleTimer();
+    current = null;
+    currentEntry = modules[moduleIndex];
+    prepareEntry(currentEntry);
+    clearStage();
+    showChrome();
+    updateTop(currentEntry);
+    progressFill.style.width = "0%";
+    progressLabel.textContent = "Directions";
+    timeLabel.textContent = currentEntry.module.seconds ? "Module time" : "Practice only";
+    timerEl.textContent = currentEntry.module.seconds ? formatTime(currentEntry.module.seconds) : "Untimed";
+    timerEl.classList.remove("low");
+
+    const card = el("section", "exam-direction-card");
+    card.appendChild(el("div", "exam-direction-section", currentEntry.section.title));
+    card.appendChild(el("h1", "", currentEntry.module.title));
+    const intro = currentEntry.moduleIndex === 0 ? currentEntry.section.intro : "Continue when you are ready. Once you begin, you cannot return to the previous module.";
+    card.appendChild(el("p", "", intro));
+    const list = el("ul", "exam-direction-list");
+    const tips = {
+      reading: ["Read the question before searching the passage.", "For Complete the Words, use the whole sentence and word form.", "Unanswered items are scored as incorrect when time expires."],
+      listening: ["Each recording plays only once.", "You may take notes on paper, as allowed on the official test.", "Do not refresh or leave the page during a recording."],
+      writing: ["Cover every required point and review your language.", "The word count is a guide, not an automatic language score.", "The next screen is a separate practice self-check, not an official test screen."],
+      speaking: ["There is no preparation time.", "Allow microphone access to record, or respond aloud and use the fallback.", "Each prompt plays once; use the response timer."]
+    };
+    (tips[currentEntry.section.id] || []).forEach(tip => list.appendChild(el("li", "", tip)));
+    card.appendChild(list);
+    if (currentEntry.module.variantTasks) card.appendChild(el("p", "exam-route-note", "Your second module has been selected from your Module 1 performance."));
+    if (currentEntry.module.practiceOnly) card.appendChild(el("div", "exam-disclaimer", "This untimed self-check is added by the practice website. It is not part of the official TOEFL test and is not AI scoring."));
+    stage.appendChild(card);
+    setNext(currentEntry.module.seconds ? "Start module" : "Start self-check", false);
+    nextBtn.onclick = () => { nextBtn.disabled = true; startModule(currentEntry); };
+  }
+
+  function startModule(entry) {
+    currentEntry = entry;
+    prepareEntry(entry);
+    screenIndex = 0;
+    showChrome();
+    startModuleTimer();
+    showScreen();
+  }
+
+  function collectUnansweredScreens() {
+    if (!currentEntry || !currentEntry.screens) return;
+    currentEntry.screens.forEach(screen => {
+      if (answers[screen.key]) return;
+      const base = { correct: 0, possible: 0, answered: false, response: null };
+      if (["mcq", "sentence", "choose", "build"].includes(screen.kind)) base.possible = 1;
+      if (screen.kind === "words") base.possible = (screen.task.html.match(/class=["']exam-word["']/g) || []).length;
+      if (screen.kind === "repeat") base.self = 0;
+      if (screen.kind === "email" || screen.kind === "discussion") { base.response = ""; base.words = 0; }
+      if (screen.kind === "writing-self") base.selfRatings = {};
+      if (screen.kind === "speaking-self") base.selfRatings = {};
+      record(screen, base);
+    });
+  }
+
+  function finishModule(timedOut) {
+    collectCurrent();
+    if (timedOut) collectUnansweredScreens();
+    cleanupCurrent();
+    stopModuleTimer();
+    current = null;
+    const entry = currentEntry;
+    const isLast = moduleIndex >= modules.length - 1;
+    const nextEntry = isLast ? null : modules[moduleIndex + 1];
+    clearStage();
+    showChrome();
+    updateTop(entry);
+    timeLabel.textContent = timedOut ? "Time expired" : "Module complete";
+    timerEl.textContent = "--:--";
+    timerEl.classList.remove("low");
+    progressLabel.textContent = "Module complete";
+    progressFill.style.width = "100%";
+
+    const card = el("section", "exam-direction-card");
+    card.appendChild(el("div", "exam-direction-section", entry.section.title));
+    card.appendChild(el("h1", "", timedOut ? "Time is up" : isLast ? "You have reached the end" : nextEntry.section.id !== entry.section.id ? entry.section.title + " complete" : "Module complete"));
+    card.appendChild(el("p", "", timedOut
+      ? "Your current answer was collected. Continue to the next module; you cannot return to this one."
+      : isLast ? "Continue to view your unofficial practice results." : nextEntry.section.id !== entry.section.id ? "The next section is " + nextEntry.section.title + ". Read the directions before you begin." : "Continue to the next module when you are ready."));
+    stage.appendChild(card);
+    setNext(isLast ? "View results" : "Continue", false);
+    nextBtn.onclick = () => {
+      nextBtn.disabled = true;
+      if (isLast) finishExam();
+      else { moduleIndex++; showDirection(); }
+    };
+  }
+
+  /* ---------- shared renderers ---------- */
+  function transcriptElement(transcript) {
+    const box = el("div", "exam-transcript");
+    if (Array.isArray(transcript)) {
+      transcript.forEach(line => {
+        if (Array.isArray(line)) box.appendChild(el("p", "", "<b>" + line[0] + ":</b> " + line[1]));
+        else box.appendChild(el("p", "", line));
+      });
+    } else if (transcript) box.appendChild(el("p", "", transcript));
+    return box;
+  }
+
+  function createOncePlayer(options) {
+    const state = { attempted: false, done: false, failed: false, active: true };
+    const button = el("button", "exam-audio-button", "▶ Play audio once");
+    button.type = "button";
+    const status = el("div", "exam-audio-status", options.note || "The recording can be played only once.");
+    const changed = () => { if (state.active && options.onChange) options.onChange(); };
+    const succeeded = () => {
+      if (!state.active || state.failed || state.done) return;
+      state.done = true;
+      button.textContent = "✓ Played once";
+      status.textContent = "Recording complete. Continue when you are ready.";
+      if (options.onDone) options.onDone();
+      changed();
+    };
+    const failed = () => {
+      if (!state.active || state.failed || state.done) return;
+      state.failed = true;
+      button.textContent = "⚠ Audio unavailable";
+      status.textContent = "The audio could not be played. Use the displayed fallback or tell a proctor on the real test.";
+      if (options.onFail) options.onFail();
+      changed();
+    };
+    button.addEventListener("click", async () => {
+      if (state.attempted || !state.active) return;
+      state.attempted = true;
+      button.disabled = true;
+      button.textContent = "🔊 Playing…";
+      status.textContent = "Playing once — listen carefully.";
+      if (options.onStart) options.onStart();
+      try {
+        if (options.src) {
+          const result = await AudioKit.playClip(options.src, succeeded, failed);
+          if (result === false) failed();
+        } else {
+          const ok = await AudioKit.speak(options.tts || "", { gender: options.gender || "female", rate: options.rate || 0.97 });
+          if (ok) succeeded(); else failed();
+        }
+      } catch (e) { failed(); }
+    });
+    return {
+      state: state,
+      button: button,
+      status: status,
+      cleanup: () => { state.active = false; AudioKit.stopAll(); }
+    };
+  }
+
+  function buildPassage(passage, sentenceQuestion, onSentence) {
+    const box = el("article", "exam-passage");
+    if (passage.title) box.appendChild(el("h2", "exam-passage-title", passage.title));
+    if (passage.html) {
+      const content = el("div", "", passage.html);
+      box.appendChild(content);
+      return box;
+    }
+    let flatIndex = 0;
+    (passage.paragraphs || []).forEach((sentences, paragraphIndex) => {
+      const paragraph = el("p");
+      sentences.forEach(sentence => {
+        const index = flatIndex++;
+        if (sentenceQuestion && sentenceQuestion.paragraph === paragraphIndex) {
+          const button = el("button", "exam-sentence", sentence + " ");
+          button.type = "button";
+          button.dataset.index = index;
+          button.addEventListener("click", () => onSentence(index, button));
+          paragraph.appendChild(button);
+        } else {
+          paragraph.appendChild(el("span", "exam-static-sentence", sentence + " "));
+        }
+      });
+      box.appendChild(paragraph);
+    });
+    return box;
+  }
+
+  function renderMCQ(screen) {
+    const task = screen.task;
+    const question = screen.question;
+    let selected = null;
+    stage.appendChild(el("h1", "exam-title", task.title));
+    const split = el("div", "exam-split" + (task.type === "listening" ? " listening-split" : ""));
+    const left = el("div");
+    const right = el("section", "exam-question-panel");
+
+    if (task.passage) {
+      left.appendChild(buildPassage(task.passage, screen.kind === "sentence" ? question : null, (index, button) => {
+        selected = index;
+        stage.querySelectorAll(".exam-sentence").forEach(node => node.classList.remove("selected"));
+        button.classList.add("selected");
+        setNext("Continue", false);
+      }));
+    } else if (task.type === "listening") {
+      const person = el("div", "exam-person-zone");
+      person.appendChild(el("div", "exam-person small", task.avatar || "🎧"));
+      person.appendChild(el("p", "exam-once-note", "The recording has already been played once. You may use paper notes."));
+      left.appendChild(person);
+    }
+    right.appendChild(el("div", "exam-question", question.q));
+
+    if (screen.kind === "sentence") {
+      right.appendChild(el("p", "exam-instruction", "Select one sentence in the passage, then continue."));
+      const status = el("p", "exam-note", "No sentence selected.");
+      right.appendChild(status);
+      const originalSelect = left.querySelector(".exam-sentence");
+      // Update the status through the same delegated click path.
+      left.addEventListener("click", event => {
+        if (event.target.classList.contains("exam-sentence")) status.textContent = "Sentence selected. You can change it before continuing.";
+      });
+      if (!originalSelect) status.textContent = "No selectable sentence was found in this passage.";
+    } else {
+      const options = el("div", "exam-options");
+      question.options.forEach((option, index) => {
+        const label = el("label", "exam-option");
+        const radio = el("input");
+        radio.type = "radio";
+        radio.name = screen.key;
+        radio.value = index;
+        radio.addEventListener("change", () => {
+          selected = index;
+          options.querySelectorAll(".exam-option").forEach(node => node.classList.remove("selected"));
+          label.classList.add("selected");
+          setNext("Continue", false);
+        });
+        label.appendChild(radio);
+        label.appendChild(el("span", "", option));
+        options.appendChild(label);
+      });
+      right.appendChild(options);
+    }
+
+    split.appendChild(left);
+    split.appendChild(right);
+    stage.appendChild(split);
+    setNext("Continue", true);
+    current.validate = () => selected !== null;
+    current.collect = () => record(screen, {
+      correct: selected !== null && selected === question.answer ? 1 : 0,
+      possible: 1,
+      answered: selected !== null,
+      response: selected
+    });
+  }
+
+  function renderWords(screen) {
+    const task = screen.task;
+    const wrap = el("section", "exam-words-wrap");
+    wrap.appendChild(el("h1", "exam-title", task.title));
+    wrap.appendChild(el("p", "exam-subtitle", task.instruction));
+    const passage = el("div", "exam-words-passage", task.html);
+    wrap.appendChild(passage);
+    stage.appendChild(wrap);
+    const inputs = [];
+    passage.querySelectorAll(".exam-word").forEach(word => {
+      const answer = word.dataset.answer || "";
+      const input = el("input", "exam-letter-input");
+      input.type = "text";
+      input.autocomplete = "off";
+      input.autocapitalize = "off";
+      input.spellcheck = false;
+      input.maxLength = Math.max(1, answer.length);
+      input.style.width = Math.max(42, answer.length * 10 + 18) + "px";
+      input.setAttribute("aria-label", "Missing letters after " + word.textContent);
+      word.appendChild(input);
+      inputs.push({ input: input, answer: answer });
+    });
+    setNext("Continue", false);
+    current.collect = () => {
+      const values = inputs.map(item => item.input.value.trim());
+      const correct = inputs.reduce((sum, item, index) => sum + (values[index].toLowerCase() === item.answer.toLowerCase() ? 1 : 0), 0);
+      record(screen, { correct: correct, possible: inputs.length, answered: values.some(Boolean), response: values });
+    };
+  }
+
+  function renderChoose(screen) {
+    const task = screen.task;
+    const item = screen.item;
+    let selected = null;
+    let player;
+    stage.appendChild(el("h1", "exam-title", task.title));
+    const split = el("div", "exam-split listening-split");
+    const person = el("div", "exam-person-zone");
+    person.appendChild(el("div", "exam-person", item.avatar || "🧑‍🎓"));
+    const right = el("section", "exam-question-panel");
+    right.appendChild(el("div", "exam-question", "Choose the most appropriate response."));
+    const options = el("div", "exam-options");
+
+    function updateNext() {
+      setNext("Continue", !(selected !== null && player && (player.state.done || player.state.failed)));
+    }
+    item.options.forEach((option, index) => {
+      const label = el("label", "exam-option");
+      const radio = el("input");
+      radio.type = "radio";
+      radio.name = screen.key;
+      radio.value = index;
+      radio.addEventListener("change", () => {
+        selected = index;
+        options.querySelectorAll(".exam-option").forEach(node => node.classList.remove("selected"));
+        label.classList.add("selected");
+        updateNext();
+      });
+      label.appendChild(radio);
+      label.appendChild(el("span", "", option));
+      options.appendChild(label);
+    });
+    right.appendChild(options);
+    player = createOncePlayer({
+      src: item.audio,
+      tts: item.tts,
+      transcript: item.transcript,
+      gender: item.gender || "male",
+      onChange: updateNext,
+      onFail: () => { if (item.transcript) person.appendChild(transcriptElement(item.transcript)); }
+    });
+    person.appendChild(player.button);
+    person.appendChild(player.status);
+    split.appendChild(person);
+    split.appendChild(right);
+    stage.appendChild(split);
+    updateNext();
+    current.validate = () => selected !== null && (player.state.done || player.state.failed);
+    current.collect = () => record(screen, {
+      correct: selected !== null && selected === item.answer ? 1 : 0,
+      possible: 1,
+      answered: selected !== null,
+      response: selected
+    });
+    current.cleanup = player.cleanup;
+  }
+
+  function renderListen(screen) {
+    const task = screen.task;
+    let player;
+    const card = el("section", "exam-listen-card");
+    card.appendChild(el("h1", "exam-title", task.title));
+    card.appendChild(el("div", "exam-person", task.avatar || "🎧"));
+    card.appendChild(el("p", "exam-instruction", "Listen to the recording. It plays once; you may take notes on paper."));
+    function updateNext() { setNext("Continue to questions", !(player && (player.state.done || player.state.failed))); }
+    player = createOncePlayer({
+      src: task.audio,
+      tts: task.tts || (Array.isArray(task.transcript) ? task.transcript.map(line => Array.isArray(line) ? line[1] : line).join(" ") : task.transcript),
+      gender: "male",
+      rate: 0.98,
+      onChange: updateNext,
+      onFail: () => { card.appendChild(transcriptElement(task.transcript)); }
+    });
+    card.appendChild(player.button);
+    card.appendChild(player.status);
+    stage.appendChild(card);
+    updateNext();
+    current.validate = () => player.state.done || player.state.failed;
+    current.collect = () => record(screen, { correct: 0, possible: 0, answered: player.state.done });
+    current.cleanup = player.cleanup;
+  }
+
+  function renderBuild(screen) {
+    const item = screen.item;
+    const placed = [];
+    stage.appendChild(el("h1", "exam-title", screen.task.title));
+    const wrap = el("section", "exam-build-wrap");
+    const prompt = el("div", "exam-build-prompt");
+    prompt.appendChild(el("div", "exam-build-avatar", "🧑‍🎓"));
+    prompt.appendChild(el("div", "exam-build-bubble", item.prompt));
+    wrap.appendChild(prompt);
+    const answerZone = el("div", "exam-answer-zone");
+    answerZone.setAttribute("aria-label", "Your sentence");
+    const bank = el("div", "exam-token-bank");
+    bank.setAttribute("aria-label", "Word bank");
+    wrap.appendChild(answerZone);
+    wrap.appendChild(bank);
+    wrap.appendChild(el("p", "exam-build-help", "Drag words or tap them to place them. Tap a placed word to return it."));
+    stage.appendChild(wrap);
+
+    function makeToken(token, index, isPlaced) {
+      const button = el("button", "exam-token" + (isPlaced ? " placed" : ""), token);
+      button.type = "button";
+      button.draggable = true;
+      button.dataset.index = index;
+      button.addEventListener("click", () => {
+        if (isPlaced) placed.splice(placed.indexOf(index), 1);
+        else if (!placed.includes(index)) placed.push(index);
+        renderTokens();
+      });
+      button.addEventListener("dragstart", event => {
+        if (event.dataTransfer) {
+          event.dataTransfer.setData("text/plain", String(index));
+          event.dataTransfer.effectAllowed = "move";
+        }
+        button.classList.add("dragging");
+      });
+      button.addEventListener("dragend", () => button.classList.remove("dragging"));
+      return button;
+    }
+
+    function renderTokens() {
+      answerZone.innerHTML = "";
+      bank.innerHTML = "";
+      placed.forEach(index => answerZone.appendChild(makeToken(item.tokens[index], index, true)));
+      item.tokens.forEach((token, index) => { if (!placed.includes(index)) bank.appendChild(makeToken(token, index, false)); });
+      setNext("Continue", placed.length !== item.tokens.length);
+    }
+
+    answerZone.addEventListener("dragover", event => { event.preventDefault(); });
+    answerZone.addEventListener("drop", event => {
+      event.preventDefault();
+      const index = Number(event.dataTransfer ? event.dataTransfer.getData("text/plain") : NaN);
+      if (Number.isInteger(index) && item.tokens[index] !== undefined && !placed.includes(index)) { placed.push(index); renderTokens(); }
+    });
+    bank.addEventListener("dragover", event => { event.preventDefault(); });
+    bank.addEventListener("drop", event => {
+      event.preventDefault();
+      const index = Number(event.dataTransfer ? event.dataTransfer.getData("text/plain") : NaN);
+      if (placed.includes(index)) { placed.splice(placed.indexOf(index), 1); renderTokens(); }
+    });
+    renderTokens();
+    current.validate = () => placed.length === item.tokens.length;
+    current.collect = () => {
+      const built = placed.map(index => item.tokens[index]);
+      const correct = built.length === item.answer.length && built.every((token, index) => token === item.answer[index]);
+      record(screen, { correct: correct ? 1 : 0, possible: 1, answered: built.length > 0, response: built });
+    };
+  }
+
+  function wordCount(value) { return value.trim() ? value.trim().split(/\s+/).length : 0; }
+
+  function writingResponse(screen, discussion) {
+    const task = screen.task;
+    stage.appendChild(el("h1", "exam-title", task.title));
+    const split = el("div", "exam-split");
+    const prompt = el("section", "exam-writing-prompt");
+    const response = el("section", "exam-response-card");
+    if (!discussion) {
+      prompt.appendChild(el("h3", "", "Your situation"));
+      prompt.appendChild(el("p", "", task.situation));
+      prompt.appendChild(el("h3", "", "In your email, do the following:"));
+      const list = el("ul");
+      task.bullets.forEach(bullet => list.appendChild(el("li", "", bullet)));
+      prompt.appendChild(list);
+      prompt.appendChild(el("p", "exam-instruction", "Use a greeting, a clear request, and a closing. Aim for a concise, complete response."));
+    } else {
+      prompt.appendChild(el("h3", "", task.course));
+      const prof = el("div", "exam-prof-question");
+      prof.appendChild(el("b", "", "👩‍🏫 " + task.professor));
+      prof.appendChild(el("p", "", task.question));
+      prompt.appendChild(prof);
+      task.posts.forEach((post, index) => {
+        const row = el("div", "exam-discussion-post");
+        row.appendChild(el("div", "exam-post-avatar", index === 0 ? "🧑‍🎓" : "👩‍🎓"));
+        const body = el("div");
+        body.appendChild(el("b", "", post.name));
+        body.appendChild(el("p", "", post.text));
+        row.appendChild(body);
+        prompt.appendChild(row);
+      });
+      prompt.appendChild(el("p", "exam-instruction", "Express and support your opinion and make a contribution. An effective response contains at least 100 words."));
+    }
+
+    const meta = el("div", "exam-response-meta");
+    meta.innerHTML = discussion
+      ? "<b>To:</b> Class discussion<br><b>Subject:</b> Your response"
+      : "<b>To:</b> " + task.to + "<br><b>Subject:</b> " + task.subject;
+    response.appendChild(meta);
+    response.appendChild(el("div", "exam-write-toolbar", "<span>Cut</span><span>Paste</span><span>Word Count</span>"));
+    const textarea = el("textarea", "exam-write-box");
+    textarea.placeholder = discussion ? "Write your discussion post here…" : "Write your email here…";
+    textarea.setAttribute("aria-label", discussion ? "Your discussion response" : "Your email response");
+    response.appendChild(textarea);
+    const count = el("div", "exam-word-count", "Word Count: 0");
+    response.appendChild(count);
+    textarea.addEventListener("input", () => {
+      const words = wordCount(textarea.value);
+      count.textContent = "Word Count: " + words + (discussion && words < 100 ? " · aim for at least 100" : discussion ? " ✓" : "");
+      count.classList.toggle("ok", discussion && words >= 100);
+    });
+    split.appendChild(prompt);
+    split.appendChild(response);
+    stage.appendChild(split);
+    setNext("Submit and continue", false);
+    current.collect = () => record(screen, {
+      correct: 0,
+      possible: 0,
+      answered: !!textarea.value.trim(),
+      response: textarea.value,
+      words: wordCount(textarea.value)
+    });
+  }
+
+  function renderEmail(screen) { writingResponse(screen, false); }
+  function renderDiscussion(screen) { writingResponse(screen, true); }
+
+  function responseClock(seconds) {
+    const box = el("div", "exam-response-time hidden");
+    box.appendChild(el("div", "exam-response-head", "RESPONSE TIME"));
+    const clock = el("div", "exam-response-clock", formatTime(seconds));
+    box.appendChild(clock);
+    return { box: box, clock: clock };
+  }
+
+  function renderRepeat(screen) {
+    const task = screen.task;
+    let player;
+    let recorder = null;
+    let stopTimer = null;
+    let lastUrl = null;
+    let selfRating = null;
+    let answered = false;
+    let alive = true;
+    let ratingBuilt = false;
+    const layout = el("section", "exam-speaking-layout");
+    layout.appendChild(el("h1", "exam-title", task.title));
+    if (screen.sentenceIndex === 0) layout.appendChild(el("p", "exam-scenario", task.scenario));
+    layout.appendChild(el("div", "exam-repeat-visual", task.visual || "🗣️"));
+    const status = el("p", "exam-instruction", "Listen once, then repeat the sentence exactly. The 10-second response timer starts when you tap Record.");
+    layout.appendChild(status);
+    const clock = responseClock(10);
+    layout.appendChild(clock.box);
+    const actions = el("div", "exam-speaking-actions");
+    const recordBtn = el("button", "exam-record-button hidden", "🎙 Record response");
+    recordBtn.type = "button";
+    const skipBtn = el("button", "exam-secondary hidden", "Continue without recording");
+    skipBtn.type = "button";
+    actions.appendChild(recordBtn);
+    actions.appendChild(skipBtn);
+    layout.appendChild(actions);
+    const playback = el("div");
+    layout.appendChild(playback);
+    const rating = el("div", "exam-self-rating hidden");
+    rating.appendChild(el("p", "exam-instruction", "Practice self-check: how closely did you repeat the sentence?"));
+    layout.appendChild(rating);
+    const transcript = el("div", "hidden");
+    layout.appendChild(transcript);
+
+    function showResponse() {
+      if (!alive) return;
+      clock.box.classList.remove("hidden");
+      recordBtn.classList.remove("hidden");
+      skipBtn.classList.remove("hidden");
+    }
+    function showRating() {
+      if (!alive) return;
+      answered = true;
+      recordBtn.classList.add("hidden");
+      skipBtn.classList.add("hidden");
+      rating.classList.remove("hidden");
+      if (ratingBuilt) return;
+      ratingBuilt = true;
+      [["Missed", 0], ["Close", 1], ["Perfect", 2]].forEach(pair => {
+        const button = el("button", "exam-rate-button", pair[0]);
+        button.type = "button";
+        button.addEventListener("click", () => {
+          selfRating = pair[1];
+          rating.querySelectorAll(".exam-rate-button").forEach(node => node.classList.remove("selected"));
+          button.classList.add("selected");
+          setNext("Continue", false);
+        });
+        rating.appendChild(button);
+      });
+    }
+    async function stopRecording() {
+      if (!recorder) return;
+      const activeRecorder = recorder;
+      recorder = null;
+      if (stopTimer) clearTimeout(stopTimer);
+      stopTimer = null;
+      try {
+        lastUrl = await activeRecorder.stop();
+        if (!alive) return;
+        answered = true;
+        status.textContent = "✓ Response recorded. Play it back or rate your repetition.";
+        playback.innerHTML = "";
+        const audio = el("audio", "exam-playback");
+        audio.controls = true;
+        audio.src = lastUrl;
+        playback.appendChild(audio);
+        showRating();
+      } catch (e) {
+        if (alive) { status.textContent = "Recording could not be saved. Respond aloud and continue with the self-check."; showRating(); }
+      }
+    }
+
+    player = createOncePlayer({
+      tts: screen.sentence,
+      gender: "female",
+      rate: 0.95,
+      onDone: showResponse,
+      onFail: () => {
+        transcript.innerHTML = "";
+        transcript.appendChild(transcriptElement(screen.sentence));
+        transcript.classList.remove("hidden");
+        showResponse();
+      }
+    });
+    layout.insertBefore(player.button, clock.box);
+    layout.insertBefore(player.status, clock.box);
+    stage.appendChild(layout);
+
+    recordBtn.addEventListener("click", async () => {
+      if (recorder || !alive) return;
+      recordBtn.disabled = true;
+      status.textContent = "Requesting microphone…";
+      try {
+        recorder = await AudioKit.startRecording(10000, tick => { if (alive) clock.clock.textContent = formatTime(Math.max(0, 10 - tick)); });
+        if (!alive) { recorder.stop(); return; }
+        status.textContent = "● Recording… repeat the sentence now.";
+        stopTimer = setTimeout(stopRecording, 10200);
+      } catch (e) {
+        recordBtn.classList.add("hidden");
+        skipBtn.classList.add("hidden");
+        status.textContent = "🎤 Microphone unavailable — repeat aloud, then rate yourself.";
+        showRating();
+      }
+    });
+    skipBtn.addEventListener("click", () => { status.textContent = "Respond aloud, then complete the practice self-check."; showRating(); });
+    setNext("Continue", true);
+    current.validate = () => selfRating !== null;
+    current.collect = () => record(screen, { correct: 0, possible: 0, answered: answered, self: selfRating === null ? 0 : selfRating, sentenceIndex: screen.sentenceIndex });
+    current.cleanup = () => {
+      alive = false;
+      if (stopTimer) clearTimeout(stopTimer);
+      if (recorder) { try { recorder.stop(); } catch (e) {} recorder = null; }
+      player.cleanup();
+      if (lastUrl && URL.revokeObjectURL) URL.revokeObjectURL(lastUrl);
+    };
+  }
+
+  function renderInterviewIntro(screen) {
+    const task = screen.task;
+    const card = el("section", "exam-direction-card");
+    card.appendChild(el("h1", "", task.title));
+    card.appendChild(el("h2", "exam-passage-title", task.scenario.title));
+    card.appendChild(el("p", "", task.scenario.text));
+    card.appendChild(el("p", "", "The interviewer will ask " + task.questions.length + " questions. You have up to 45 seconds for each answer. Start speaking naturally; there is no preparation time."));
+    stage.appendChild(card);
+    setNext("Start interview", false);
+    current.collect = () => record(screen, { correct: 0, possible: 0, answered: true });
+  }
+
+  function renderInterview(screen) {
+    const task = screen.task;
+    let player;
+    let recorder = null;
+    let stopTimer = null;
+    let lastUrl = null;
+    let answered = false;
+    let alive = true;
+    const layout = el("section", "exam-speaking-layout");
+    layout.appendChild(el("h1", "exam-title", task.title));
+    const video = el("div", "exam-video-frame", task.avatar || "👩‍💼");
+    layout.appendChild(video);
+    const status = el("p", "exam-instruction", "Listen to the question once, then answer naturally. You may finish before the 45-second limit.");
+    layout.appendChild(status);
+    const clock = responseClock(45);
+    layout.appendChild(clock.box);
+    const actions = el("div", "exam-speaking-actions");
+    const recordBtn = el("button", "exam-record-button hidden", "🎙 Record answer");
+    recordBtn.type = "button";
+    const stopBtn = el("button", "exam-secondary hidden", "Stop recording");
+    stopBtn.type = "button";
+    const skipBtn = el("button", "exam-secondary hidden", "Answer aloud / skip recording");
+    skipBtn.type = "button";
+    actions.appendChild(recordBtn); actions.appendChild(stopBtn); actions.appendChild(skipBtn);
+    layout.appendChild(actions);
+    const playback = el("div");
+    layout.appendChild(playback);
+    const transcript = el("div", "hidden");
+    layout.appendChild(transcript);
+
+    function showResponse() {
+      if (!alive) return;
+      clock.box.classList.remove("hidden");
+      recordBtn.classList.remove("hidden");
+      skipBtn.classList.remove("hidden");
+    }
+    async function stopRecording() {
+      if (!recorder) return;
+      const activeRecorder = recorder;
+      recorder = null;
+      if (stopTimer) clearTimeout(stopTimer);
+      stopTimer = null;
+      try {
+        lastUrl = await activeRecorder.stop();
+        if (!alive) return;
+        answered = true;
+        status.textContent = "✓ Answer recorded. Continue when you are ready.";
+        recordBtn.classList.add("hidden");
+        stopBtn.classList.add("hidden");
+        skipBtn.classList.add("hidden");
+        playback.innerHTML = "";
+        const audio = el("audio", "exam-playback");
+        audio.controls = true;
+        audio.src = lastUrl;
+        playback.appendChild(audio);
+        setNext("Continue", false);
+      } catch (e) {
+        if (alive) { answered = true; status.textContent = "Recording could not be saved. Continue with your spoken answer."; setNext("Continue", false); }
+      }
+    }
+
+    player = createOncePlayer({
+      tts: screen.question,
+      gender: "male",
+      rate: 0.98,
+      onDone: () => { showResponse(); video.classList.remove("speaking"); },
+      onFail: () => {
+        transcript.innerHTML = "";
+        transcript.appendChild(transcriptElement(screen.question));
+        transcript.classList.remove("hidden");
+        showResponse();
+        video.classList.remove("speaking");
+      },
+      onStart: () => video.classList.add("speaking"),
+      onChange: () => { if (player && (player.state.done || player.state.failed)) video.classList.remove("speaking"); }
+    });
+    layout.insertBefore(player.button, clock.box);
+    layout.insertBefore(player.status, clock.box);
+    stage.appendChild(layout);
+
+    recordBtn.addEventListener("click", async () => {
+      if (recorder || !alive) return;
+      recordBtn.disabled = true;
+      status.textContent = "Requesting microphone…";
+      try {
+        recorder = await AudioKit.startRecording(45000, tick => { if (alive) clock.clock.textContent = formatTime(Math.max(0, 45 - tick)); });
+        if (!alive) { recorder.stop(); return; }
+        status.textContent = "● Recording… answer the question now.";
+        recordBtn.classList.add("hidden");
+        stopBtn.classList.remove("hidden");
+        skipBtn.classList.add("hidden");
+        stopTimer = setTimeout(stopRecording, 45200);
+      } catch (e) {
+        answered = true;
+        recordBtn.classList.add("hidden");
+        skipBtn.classList.add("hidden");
+        status.textContent = "🎤 Microphone unavailable — answer aloud, then continue.";
+        setNext("Continue", false);
+      }
+    });
+    stopBtn.addEventListener("click", stopRecording);
+    skipBtn.addEventListener("click", () => {
+      answered = true;
+      recordBtn.classList.add("hidden");
+      skipBtn.classList.add("hidden");
+      status.textContent = "Answer aloud, then continue to the next question.";
+      setNext("Continue", false);
+    });
+    setNext("Continue", true);
+    current.validate = () => answered;
+    current.collect = () => record(screen, { correct: 0, possible: 0, answered: answered, questionIndex: screen.questionIndex });
+    current.cleanup = () => {
+      alive = false;
+      if (stopTimer) clearTimeout(stopTimer);
+      if (recorder) { try { recorder.stop(); } catch (e) {} recorder = null; }
+      player.cleanup();
+      if (lastUrl && URL.revokeObjectURL) URL.revokeObjectURL(lastUrl);
+    };
+  }
+
+  const ratingLabels = ["0 — No ratable response", "1 — Limited", "2 — Basic", "3 — Developing", "4 — Effective", "5 — Highly effective"];
+  function ratingSelect(id) {
+    const select = el("select");
+    select.id = id;
+    const placeholder = el("option", "", "Choose a rating");
+    placeholder.value = "";
+    select.appendChild(placeholder);
+    ratingLabels.forEach((label, value) => {
+      const option = el("option", "", label);
+      option.value = value;
+      select.appendChild(option);
+    });
+    return select;
+  }
+
+  function renderWritingSelf(screen) {
+    const task = screen.task;
+    const ratings = {};
+    stage.appendChild(el("h1", "exam-title", task.title));
+    stage.appendChild(el("p", "exam-subtitle", "Rate your own responses honestly. This replaces AI scoring only for this unofficial practice estimate."));
+    const card = el("section", "exam-self-card");
+    task.items.forEach(item => {
+      const box = el("div", "exam-self-item");
+      const label = el("label", "", item.label);
+      label.htmlFor = screen.key + "-" + item.id;
+      box.appendChild(label);
+      box.appendChild(el("p", "", item.hint));
+      const select = ratingSelect(label.htmlFor);
+      select.addEventListener("change", () => {
+        ratings[item.id] = select.value === "" ? null : Number(select.value);
+        setNext("Continue to Speaking", Object.values(ratings).some(value => value === null || value === undefined) || Object.keys(ratings).length !== task.items.length);
+      });
+      box.appendChild(select);
+      box.appendChild(el("div", "exam-rubric-scale", "<span>0</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span>"));
+      card.appendChild(box);
+    });
+    stage.appendChild(card);
+    setNext(mode === "placement" ? "Continue to Speaking" : "Continue to Speaking", true);
+    current.validate = () => task.items.every(item => ratings[item.id] !== null && ratings[item.id] !== undefined);
+    current.collect = () => record(screen, { correct: 0, possible: 0, answered: true, selfRatings: Object.assign({}, ratings) });
+  }
+
+  function renderSpeakingSelf(screen) {
+    const task = screen.task;
+    let rating = null;
+    stage.appendChild(el("h1", "exam-title", task.title));
+    stage.appendChild(el("p", "exam-subtitle", task.hint));
+    const card = el("section", "exam-self-card");
+    const box = el("div", "exam-self-item");
+    const label = el("label", "", "Overall interview rating");
+    label.htmlFor = screen.key + "-interview";
+    box.appendChild(label);
+    box.appendChild(el("p", "", "Consider all interview answers together. Listen & Repeat ratings were entered after each sentence."));
+    const select = ratingSelect(label.htmlFor);
+    select.addEventListener("change", () => {
+      rating = select.value === "" ? null : Number(select.value);
+      setNext("View results", rating === null);
+    });
+    box.appendChild(select);
+    box.appendChild(el("div", "exam-rubric-scale", "<span>0</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span>"));
+    card.appendChild(box);
+    stage.appendChild(card);
+    setNext("View results", true);
+    current.validate = () => rating !== null;
+    current.collect = () => record(screen, { correct: 0, possible: 0, answered: true, selfRatings: { interview: rating } });
+  }
+
+  /* ---------- scoring + results ---------- */
+  function levelFor(score) {
+    if (score >= 85) return "Advanced";
+    if (score >= 70) return "High intermediate";
+    if (score >= 55) return "Intermediate";
+    if (score >= 40) return "Developing";
+    return "Foundation";
+  }
+
+  function objectiveRatio(results) {
+    const possible = results.reduce((sum, result) => sum + (result.possible || 0), 0);
+    const correct = results.reduce((sum, result) => sum + (result.correct || 0), 0);
+    return { possible: possible, correct: correct, ratio: possible ? correct / possible : null };
+  }
+
+  function computeScores() {
+    const results = Object.values(answers);
+    const scores = {};
+    ["reading", "listening"].forEach(skill => {
+      const objective = objectiveRatio(results.filter(result => result.sectionId === skill && result.possible > 0));
+      scores[skill] = objective.ratio === null ? 0 : Math.round(objective.ratio * 100);
+    });
+
+    const writingResults = results.filter(result => result.sectionId === "writing");
+    const build = objectiveRatio(writingResults.filter(result => result.kind === "build"));
+    const writingSelf = writingResults.find(result => result.kind === "writing-self");
+    let writingWeighted = 0;
+    let writingWeight = 0;
+    if (build.ratio !== null) { writingWeighted += build.ratio * 100 * 0.4; writingWeight += 0.4; }
+    ["email", "discussion"].forEach(taskId => {
+      const rating = writingSelf && writingSelf.selfRatings ? writingSelf.selfRatings[taskId] : null;
+      if (rating !== null && rating !== undefined) {
+        const weight = taskId === "email" ? 0.3 : 0.3;
+        writingWeighted += rating / 5 * 100 * weight;
+        writingWeight += weight;
+      }
+    });
+    scores.writing = writingWeight ? Math.round(writingWeighted / writingWeight) : 0;
+
+    const speakingResults = results.filter(result => result.sectionId === "speaking");
+    const repeats = speakingResults.filter(result => result.kind === "repeat");
+    const speakingSelf = speakingResults.find(result => result.kind === "speaking-self");
+    let speakingWeighted = 0;
+    let speakingWeight = 0;
+    if (repeats.length) {
+      const repeatAverage = repeats.reduce((sum, result) => sum + (result.self || 0), 0) / repeats.length;
+      speakingWeighted += repeatAverage / 2 * 100 * 0.5;
+      speakingWeight += 0.5;
+    }
+    const interviewRating = speakingSelf && speakingSelf.selfRatings ? speakingSelf.selfRatings.interview : null;
+    if (interviewRating !== null && interviewRating !== undefined) {
+      speakingWeighted += interviewRating / 5 * 100 * 0.5;
+      speakingWeight += 0.5;
+    }
+    scores.speaking = speakingWeight ? Math.round(speakingWeighted / speakingWeight) : 0;
+
+    const overall = Math.round(SKILL_ORDER.reduce((sum, skill) => sum + scores[skill], 0) / SKILL_ORDER.length);
+    return { scores: scores, overall: overall, level: levelFor(overall) };
+  }
+
+  function recommendationsFor(scores) {
+    const needFor = skill => (100 - Store.sectionMastery(skill)) * 0.65 + (100 - (scores[skill] == null ? 50 : scores[skill])) * 0.35;
+    return SKILL_ORDER.reduce((all, skill) => all.concat(CONTENT[skill].lessons.map(lesson => ({ skill: skill, lesson: lesson }))), []).sort((a, b) => {
+      const delta = needFor(b.skill) - needFor(a.skill);
+      return delta || Store.lessonStars(a.lesson.id) - Store.lessonStars(b.lesson.id);
+    });
+  }
+
+  function renderResults(result, stored) {
+    hideChrome();
+    stopModuleTimer();
+    cleanupCurrent();
+    current = null;
+    started = false;
+    clearStage();
+    const wrap = el("section", "exam-results");
+    const header = el("header", "exam-results-header");
+    header.appendChild(el("div", "exam-eyebrow", mode === "placement" ? "Placement complete" : "Final mock complete"));
+    header.appendChild(el("h1", "", mode === "placement" ? "Your starting level" : "Your practice results"));
+    header.appendChild(el("p", "", mode === "placement" ? "Use this baseline to choose your practice order. Retake it later if you want a fresh starting point." : "Compare these results with your placement baseline, then keep practicing any weaker sections."));
+    const overall = el("div", "exam-overall");
+    overall.appendChild(el("b", "", result.overall + "%"));
+    overall.appendChild(el("span", "", result.level));
+    header.appendChild(overall);
+    wrap.appendChild(header);
+
+    const grid = el("div", "exam-score-grid");
+    SKILL_ORDER.forEach(skill => {
+      const score = result.scores[skill] || 0;
+      const card = el("article", "exam-score-card");
+      const head = el("div", "exam-score-head");
+      head.appendChild(el("h3", "", SKILL_META[skill].icon + " " + SKILL_META[skill].name));
+      head.appendChild(el("b", "", score + "%"));
+      card.appendChild(head);
+      card.appendChild(el("div", "exam-score-level", levelFor(score)));
+      const track = el("div", "exam-score-track");
+      const fill = el("div", "exam-score-fill");
+      fill.style.width = score + "%";
+      track.appendChild(fill);
+      card.appendChild(track);
+      const baseline = Store.state.placement.scores;
+      if (mode === "final" && baseline && baseline[skill] != null) {
+        const delta = score - baseline[skill];
+        card.appendChild(el("div", "exam-comparison", `Placement ${baseline[skill]}% · ${delta >= 0 ? "+" : ""}${delta} points`));
+      }
+      grid.appendChild(card);
+    });
+    wrap.appendChild(grid);
+
+    const recommendations = recommendationsFor(result.scores).slice(0, 3);
+    const recBox = el("section", "exam-recommendations");
+    recBox.appendChild(el("h2", "", mode === "placement" ? "Your recommended practice order" : "What to practice next"));
+    const list = el("ol");
+    recommendations.forEach(entry => {
+      const item = el("li");
+      const link = el("a", "exam-link", SKILL_META[entry.skill].name + " · " + entry.lesson.title);
+      link.href = `lesson.html?skill=${entry.skill}&lesson=${entry.lesson.id}`;
+      item.appendChild(link);
+      item.appendChild(el("span", "", ` — ${Store.lessonStars(entry.lesson.id)}/3 stars`));
+      list.appendChild(item);
+    });
+    recBox.appendChild(list);
+    wrap.appendChild(recBox);
+    wrap.appendChild(el("div", "exam-disclaimer", exam.disclaimer + " Percentages are practice indicators, not converted ETS band scores."));
+
+    const actions = el("div", "exam-results-actions");
+    if (mode === "placement") {
+      const start = el("a", "exam-next", "Start recommended practice");
+      start.href = `lesson.html?skill=${recommendations[0].skill}&lesson=${recommendations[0].lesson.id}`;
+      actions.appendChild(start);
+      const retake = el("a", "exam-secondary", "Retake placement");
+      retake.href = "exam.html?mode=placement";
+      actions.appendChild(retake);
+    } else {
+      const home = el("a", "exam-next", "Back to study plan");
+      home.href = "index.html";
+      actions.appendChild(home);
+      const retake = el("a", "exam-secondary", "Retake final mock");
+      retake.href = "exam.html?mode=final";
+      actions.appendChild(retake);
+    }
+    const dashboard = el("a", "exam-secondary", "Dashboard");
+    dashboard.href = "index.html";
+    actions.appendChild(dashboard);
+    wrap.appendChild(actions);
+    stage.appendChild(wrap);
+    document.title = "Results · TOEFL Trainer";
+    announce("Exam results ready");
+  }
+
+  function finishExam() {
+    if (finished) return;
+    finished = true;
+    collectCurrent();
+    cleanupCurrent();
+    stopModuleTimer();
+    const result = computeScores();
+    if (mode === "placement") Store.recordPlacement(result.scores, result.overall, result.level);
+    else Store.recordFinalMock(result.scores, result.overall, result.level);
+    renderResults(result, false);
+  }
+
+  function allTasks() {
+    const tasks = [];
+    exam.sections.forEach(section => section.modules.forEach(module => {
+      tasks.push.apply(tasks, module.tasks || []);
+      if (module.variantTasks) Object.values(module.variantTasks).forEach(variant => tasks.push.apply(tasks, variant));
+    }));
+    return tasks;
+  }
+
+  function officialTaskKey(task) {
+    if (task.type === "reading") return task.id.includes("academic") ? "read-academic" : "read-daily";
+    if (task.type === "listening") {
+      if (task.id.includes("conversation")) return "listen-conversation";
+      if (task.id.includes("announcement")) return "listen-announcement";
+      return "listen-talk";
+    }
+    return task.type;
+  }
+
+  function renderLocked() {
+    hideChrome();
+    clearStage();
+    const readiness = Store.readiness();
+    const wrap = el("section", "exam-welcome");
+    const card = el("div", "exam-welcome-card");
+    card.appendChild(el("div", "exam-eyebrow", "Step 3 · Final mock"));
+    card.appendChild(el("h1", "", "Complete your practice first"));
+    card.appendChild(el("p", "exam-welcome-lead", "The final mock unlocks after your placement check and at least two stars in every one of the 12 practice lessons."));
+    const list = el("ul", "exam-lock-list");
+    list.appendChild(el("li", "", (readiness.placementDone ? "✓" : "○") + " Placement check completed"));
+    list.appendChild(el("li", "", (readiness.qualified === readiness.total ? "✓" : "○") + ` Lessons with 2★ or higher: ${readiness.qualified}/${readiness.total}`));
+    card.appendChild(list);
+    const actions = el("div", "exam-welcome-actions");
+    const practice = el("a", "exam-next", "Go to practice path");
+    practice.href = "index.html#practice-section";
+    actions.appendChild(practice);
+    const home = el("a", "exam-secondary", "Dashboard");
+    home.href = "index.html";
+    actions.appendChild(home);
+    card.appendChild(actions);
+    wrap.appendChild(card);
+    stage.appendChild(wrap);
+  }
+
+  function showWelcome() {
+    started = false;
+    hideChrome();
+    stopModuleTimer();
+    cleanupCurrent();
+    current = null;
+    clearStage();
+    if (mode === "final" && !Store.readiness().unlocked) { renderLocked(); return; }
+    if (mode === "placement" && params.get("view") === "results" && Store.state.placement.completed) {
+      renderResults(Store.state.placement, true);
+      return;
+    }
+    const tasks = allTasks().filter(task => !["writing-self", "speaking-self"].includes(task.type));
+    const taskTypes = new Set(tasks.map(officialTaskKey));
+    const seconds = exam.sections.reduce((sum, section) => sum + section.modules.reduce((moduleSum, module) => moduleSum + (module.seconds || 0), 0), 0);
+    const wrap = el("section", "exam-welcome");
+    const card = el("div", "exam-welcome-card");
+    card.appendChild(el("div", "exam-eyebrow", mode === "final" ? "Step 3 · Unlocked" : "Step 1 · Baseline"));
+    card.appendChild(el("h1", "", exam.title));
+    card.appendChild(el("p", "exam-welcome-lead", exam.description));
+    const facts = el("div", "exam-facts");
+    [["4", "sections"], [String(Math.round(seconds / 60)) + " min", "maximum timed modules"], [String(taskTypes.size), "task types"]].forEach(fact => {
+      const box = el("div", "exam-fact");
+      box.appendChild(el("b", "", fact[0]));
+      box.appendChild(el("span", "", fact[1]));
+      facts.appendChild(box);
+    });
+    card.appendChild(facts);
+    card.appendChild(el("div", "exam-disclaimer", exam.disclaimer));
+    const actions = el("div", "exam-welcome-actions");
+    const start = el("button", "exam-next", mode === "final" ? "Begin final mock" : "Begin placement");
+    start.type = "button";
+    start.id = "exam-start";
+    start.addEventListener("click", startExam);
+    actions.appendChild(start);
+    if (mode === "placement" && Store.state.placement.completed) {
+      const view = el("a", "exam-secondary", "View latest results");
+      view.href = "exam.html?mode=placement&view=results";
+      actions.appendChild(view);
+    }
+    const home = el("a", "exam-secondary", "Back to dashboard");
+    home.href = "index.html";
+    actions.appendChild(home);
+    card.appendChild(actions);
+    wrap.appendChild(card);
+    stage.appendChild(wrap);
+    document.title = exam.title + " · TOEFL Trainer";
+  }
+
+  function startExam() {
+    if (started) return;
+    answers = {};
+    modules.forEach(entry => { entry.screens = null; entry.route = null; });
+    moduleIndex = 0;
+    screenIndex = 0;
+    finished = false;
+    started = true;
+    showDirection();
+  }
+
+  $("#exam-quit").addEventListener("click", () => {
+    if (!started || confirm("Exit this attempt? Answers from this attempt will be lost.")) {
+      stopModuleTimer();
+      cleanupCurrent();
+      location.href = "index.html";
+    }
+  });
+
+  // Small read-only helpers are useful for smoke tests and future maintenance.
+  if (typeof window !== "undefined") window.ExamUtils = { formatTime: formatTime, levelFor: levelFor };
+  showWelcome();
+})();
