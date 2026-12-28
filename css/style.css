@@ -1,14 +1,14 @@
-/* TOEFL 2026 Trainer — Duolingo-style UI */
+/* TOEFL 2026 Trainer — simple test-style UI with legacy lesson compatibility. */
 :root {
-  --accent: #58cc02;
+  --accent: #1769aa;
   --bg: #fff;
-  --page: #f7f8fa;
-  --text: #3c3c3c;
-  --muted: #777;
-  --green: #58cc02;
-  --green-dark: #46a302;
-  --blue: #1cb0f6;
-  --blue-dark: #1899d6;
+  --page: #f4f6f8;
+  --text: #252525;
+  --muted: #5f6368;
+  --green: #2e6f4e;
+  --green-dark: #24573d;
+  --blue: #1769aa;
+  --blue-dark: #0e4f86;
   --red: #ff4b4b;
   --red-dark: #ea2b2b;
   --yellow: #ffc800;
@@ -20,7 +20,7 @@
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html { scroll-behavior: smooth; }
 body {
-  font-family: "Nunito", "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-family: Arial, Helvetica, sans-serif;
   background: var(--page);
   color: var(--text);
   min-height: 100vh;
@@ -303,4 +303,113 @@ p.body { font-size: 14.5px; line-height: 1.7; margin-bottom: 12px; }
   .nav { width: 100%; margin-left: 0; }
   .unit-progress { font-size: 11px; padding: 5px 8px; }
   .journey-wrap { padding-left: 12px; padding-right: 12px; }
+}
+
+/* ---------- Current TOEFL-style dashboard ---------- */
+.skip-link { position: fixed; left: 12px; top: -70px; z-index: 100; padding: 10px 14px; background: #fff; color: var(--blue-dark); border: 2px solid var(--blue); }
+.skip-link:focus { top: 12px; }
+.topbar { border-bottom: 1px solid #cfd4da; padding: 12px max(16px, calc((100vw - 1180px) / 2)); flex-wrap: nowrap; }
+.brand { color: #17456b; font-size: 20px; letter-spacing: 0; }
+.progress-summary { color: var(--muted); font-size: 13px; white-space: nowrap; }
+.nav { gap: 2px; }
+.nav a { border-radius: 3px; font-weight: 700; }
+.nav a.on, .nav a:hover { background: #eaf1f7; color: #17456b; }
+.dashboard { max-width: 1180px; padding-top: 30px; }
+.dashboard-hero { max-width: 850px; margin-bottom: 30px; }
+.dashboard-hero h1 { color: #17456b; font-size: 32px; line-height: 1.2; margin: 7px 0 12px; }
+.dashboard-hero > p:last-child { color: #4f555b; font-size: 16px; line-height: 1.65; }
+.eyebrow { color: var(--blue-dark); font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .6px; }
+.section-heading { margin-bottom: 16px; }
+.section-heading h2 { color: #252525; font-size: 23px; }
+.section-heading p { font-size: 14px; }
+.four-steps { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.journey-card { border: 1px solid #d5d9de; border-top: 4px solid #8795a1; border-radius: 7px; padding: 18px; box-shadow: none; }
+.journey-card.step-complete { border-top-color: var(--green); }
+.journey-card.step-unlocked { border-top-color: var(--blue); box-shadow: none; }
+.journey-card h3 { margin-top: 16px; color: #17456b; font-size: 18px; }
+.journey-card p { flex: initial; font-size: 13px; }
+.journey-card .step-meta { flex: 1; min-height: 48px; }
+.step-number { border-radius: 3px; background: #eaf1f7; color: #17456b; }
+.step-status { color: #5f6368; }
+.step-complete .step-status { color: var(--green-dark); }
+.step-unlocked .step-status { color: var(--blue-dark); }
+.btn-primary, .btn-secondary { display: inline-block; border: 1px solid var(--blue-dark); border-radius: 4px; padding: 11px 16px; font-size: 14px; font-weight: 700; line-height: 1.3; text-align: center; text-decoration: none; cursor: pointer; }
+.btn-primary { background: var(--blue); color: #fff; box-shadow: none; }
+.btn-primary:hover { background: var(--blue-dark); }
+.btn-primary:active { transform: none; box-shadow: none; }
+.btn-secondary { background: #fff; color: var(--blue-dark); border-color: #8795a1; box-shadow: none; }
+.btn-secondary:hover { background: #eaf1f7; }
+.btn-primary.is-locked, .btn-secondary.is-locked, .journey-action[aria-disabled="true"] { background: #e7e9ec; border-color: #c8cdd2; color: #737b83; box-shadow: none; cursor: not-allowed; }
+.button-row { display: flex; flex-direction: column; gap: 8px; }
+.mastery-line { color: #4f555b; }
+.goal-bar { height: 7px; border-radius: 2px; background: #dfe3e7; }
+#mastery-fill { border-radius: 2px; background: var(--blue); }
+.practice-heading { margin-top: 34px; border-top: 1px solid #cfd4da; padding-top: 26px; }
+.skill-list { display: grid; gap: 20px; }
+.skill-group { overflow: hidden; border: 1px solid #d5d9de; border-radius: 7px; background: #fff; }
+.skill-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 18px; background: #eaf1f7; border-left: 5px solid var(--accent); }
+.skill-header h3 { color: #17456b; font-size: 19px; }
+.skill-header p { margin-top: 4px; color: #5f6368; font-size: 12px; line-height: 1.45; }
+.skill-progress { flex: 0 0 auto; color: #17456b; font-size: 12px; font-weight: 700; }
+.lesson-row { display: grid; grid-template-columns: minmax(0, 1fr) 110px 130px; align-items: center; gap: 16px; padding: 15px 18px; border-top: 1px solid #e1e4e8; }
+.lesson-row.recommended { background: #f5f9fc; box-shadow: inset 4px 0 0 var(--blue); }
+.lesson-info h4 { color: #252525; font-size: 15px; }
+.lesson-info p { margin-top: 4px; color: var(--muted); font-size: 12px; line-height: 1.45; }
+.lesson-title-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.lesson-title-line .rec-flag { margin: 0; padding: 3px 6px; background: #dcecf8; border-radius: 3px; font-size: 10px; text-transform: uppercase; }
+.lesson-score { color: #4f555b; font-size: 13px; font-weight: 700; }
+.analysis-panel { margin: 26px 0; border: 1px solid #c8d5df; border-radius: 7px; background: #fff; }
+.analysis-panel summary { padding: 16px 18px; color: #17456b; font-weight: 700; cursor: pointer; }
+#analysis-content { padding: 0 18px 18px; border-top: 1px solid #e1e4e8; }
+#analysis-content h2 { margin-top: 18px; color: #17456b; font-size: 20px; }
+#analysis-content h3 { margin: 18px 0 8px; font-size: 16px; }
+#analysis-content > p { margin: 12px 0; line-height: 1.55; }
+.analysis-summary { color: #3f474e; }
+.analysis-tips { padding-left: 22px; color: #4f555b; font-size: 14px; line-height: 1.65; }
+.analysis-tips li { margin: 7px 0; }
+.fine-print { color: var(--muted); font-size: 12px; line-height: 1.55; }
+.recent-corrections { display: grid; gap: 10px; }
+.correction-item { padding: 12px 14px; border-left: 3px solid #8795a1; background: #f5f7f9; }
+.correction-item h3, .correction-item h4 { font-size: 14px; }
+.correction-item p { margin-top: 6px; font-size: 13px; line-height: 1.5; }
+.feedback-tip { color: #17456b; }
+.feedback-correct { color: #24573d; }
+.feedback-incorrect { color: #8b2d28; }
+
+@media (max-width: 1000px) {
+  .four-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 700px) {
+  .topbar { flex-wrap: wrap; gap: 8px 12px; }
+  .nav { width: 100%; margin-left: 0; overflow-x: auto; }
+  .nav a { flex: 1; text-align: center; white-space: nowrap; }
+  .progress-summary { margin-left: auto; }
+  .dashboard { padding: 22px 14px; }
+  .dashboard-hero h1 { font-size: 26px; }
+  .four-steps { grid-template-columns: 1fr; }
+  .journey-card .step-meta { min-height: 0; }
+  .skill-header { align-items: flex-start; flex-direction: column; gap: 8px; }
+  .lesson-row { grid-template-columns: minmax(0, 1fr) auto; gap: 10px; }
+  .lesson-info { grid-column: 1 / -1; }
+  .lesson-row .btn-primary, .lesson-row .btn-secondary { min-height: 44px; }
+}
+@media (max-width: 390px) {
+  .lesson-row { grid-template-columns: 1fr; }
+  .lesson-score { grid-row: auto; }
+}
+
+/* ---------- Guide and resource pages ---------- */
+h1.sec { margin: 10px 0 16px; color: #17456b; font-size: 29px; line-height: 1.25; }
+.guide-steps { margin: 0 0 20px; padding-left: 24px; color: #3f474e; font-size: 14.5px; line-height: 1.7; }
+.guide-steps li { margin-bottom: 12px; padding-left: 5px; }
+.body a, .guide-steps a { color: var(--blue-dark); font-weight: 700; text-decoration: underline; }
+.gtable { margin-bottom: 18px; border-radius: 4px; }
+.gtable th { background: #eaf1f7; color: #17456b; }
+.res-list li { border: 1px solid #d5d9de; border-radius: 4px; }
+.res-list .tag { border-radius: 3px; background: #e5f0e9; color: #24573d; }
+.res-list .tag.alt { background: #eaf1f7; color: #17456b; }
+@media (max-width: 700px) {
+  .gtable { display: block; overflow-x: auto; }
+  .gtable th, .gtable td { min-width: 110px; padding: 9px; }
+  h1.sec { font-size: 25px; }
 }

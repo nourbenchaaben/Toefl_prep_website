@@ -8,7 +8,7 @@ const SKILL_META = {
   reading:    { name: "Reading",    icon: "📖", color: "#58cc02", time: "~30 min", items: "50 items", note: "Two-stage adaptive" },
   listening:  { name: "Listening",  icon: "🎧", color: "#1cb0f6", time: "~29 min", items: "47 items", note: "Two-stage adaptive" },
   writing:    { name: "Writing",    icon: "✍️", color: "#ce82ff", time: "~23 min", items: "12 items", note: "Linear" },
-  speaking:   { name: "Speaking",   icon: "🗣️", color: "#ff9600", time: "~8 min",  items: "11 items", note: "AI scored" }
+  speaking:   { name: "Speaking",   icon: "🗣️", color: "#ff9600", time: "~8 min",  items: "11 items", note: "Linear" }
 };
 
 const CONTENT = {

@@ -1,12 +1,13 @@
-/* Placement + final mock engine.
-   A static, local-only exam player with module timers, two-stage routing,
-   test-style renderers, and transparent self-scoring for productive tasks. */
+/* Level test, guided lessons, mocks, and final-test engine.
+   A static, local-only player with module timers, two-stage routing, test-style
+   renderers, guided corrections, and transparent productive-task self-ratings. */
 (() => {
   "use strict";
 
   const params = new URLSearchParams(location.search);
-  const mode = params.get("mode") === "final" ? "final" : "placement";
-  const exam = EXAM_CONTENT[mode];
+  const requestedMode = params.get("mode") || (params.get("skill") && params.get("lesson") ? "practice" : "placement");
+  const mode = ["placement", "practice", "mock", "mock2", "final"].includes(requestedMode) ? requestedMode : "placement";
+  const exam = mode === "practice" ? buildPracticeExam(params.get("skill"), params.get("lesson")) : EXAM_CONTENT[mode];
   const $ = selector => document.querySelector(selector);
   const stage = $("#exam-stage");
   const top = $("#exam-top");
@@ -19,6 +20,7 @@
   const timeLabel = $("#exam-time-label");
 
   if (!exam) { location.href = "index.html"; return; }
+  const activeSkills = exam.activeSkills || exam.sections.map(section => section.id);
 
   const modules = [];
   exam.sections.forEach((section, sectionIndex) => {
@@ -38,6 +40,8 @@
   let transitioning = false;
   let started = false;
   let finished = false;
+  let practiceCorrections = [];
+  let feedbackActive = false;
 
   function el(tag, className, html) {
     const node = document.createElement(tag);
@@ -67,8 +71,12 @@
   }
   function announce(text) { $("#exam-announcer").textContent = text; }
 
+  function modeLabel() {
+    return ({ placement: "Level test", practice: "Guided lesson", mock: "Mock test 1", mock2: "Mock test 2", final: "Final test" })[mode] || "TOEFL practice";
+  }
+
   function updateTop(entry) {
-    $("#exam-mode-badge").textContent = mode === "final" ? "Final mock" : "Placement";
+    $("#exam-mode-badge").textContent = modeLabel();
     $("#exam-section-label").textContent = entry.section.title;
     $("#exam-module-label").textContent = entry.module.title;
   }
@@ -84,6 +92,25 @@
     moduleDeadline = 0;
   }
 
+  function moduleTick() {
+    remaining = Math.max(0, Math.ceil((moduleDeadline - Date.now()) / 1000));
+    updateTimer();
+    if (remaining <= 0) {
+      stopModuleTimer();
+      if (!transitioning && !feedbackActive) {
+        transitioning = true;
+        finishModule(true);
+        transitioning = false;
+      }
+    }
+  }
+
+  function armModuleTimer() {
+    // Use a wall-clock deadline so background-tab throttling cannot extend the exam.
+    moduleDeadline = Date.now() + remaining * 1000;
+    moduleTimer = setInterval(moduleTick, 250);
+  }
+
   function startModuleTimer() {
     stopModuleTimer();
     if (!currentEntry.module.seconds) {
@@ -93,22 +120,23 @@
       return;
     }
     remaining = currentEntry.module.seconds;
-    // Use a wall-clock deadline so background-tab throttling cannot extend the exam.
-    moduleDeadline = Date.now() + remaining * 1000;
     timeLabel.textContent = "Time remaining";
     updateTimer();
-    moduleTimer = setInterval(() => {
-      remaining = Math.max(0, Math.ceil((moduleDeadline - Date.now()) / 1000));
-      updateTimer();
-      if (remaining <= 0) {
-        stopModuleTimer();
-        if (!transitioning) {
-          transitioning = true;
-          finishModule(true);
-          transitioning = false;
-        }
-      }
-    }, 250);
+    armModuleTimer();
+  }
+
+  function pauseModuleTimer() {
+    if (moduleTimer) clearInterval(moduleTimer);
+    moduleTimer = null;
+    moduleDeadline = 0;
+    if (currentEntry && currentEntry.module.seconds) timeLabel.textContent = "Paused for correction";
+  }
+
+  function resumeModuleTimer() {
+    if (!currentEntry || !currentEntry.module.seconds || remaining <= 0 || feedbackActive) return;
+    timeLabel.textContent = "Time remaining";
+    updateTimer();
+    armModuleTimer();
   }
 
   function record(screen, result) {
@@ -133,11 +161,94 @@
     try { current.cleanup(); } catch (e) { console.error("Could not clean up screen", e); }
   }
 
+  function correctionFor(screen) {
+    const answer = answers[screen.key];
+    if (!answer || !answer.possible) return null;
+    let expected = "";
+    let given = "No answer";
+    if (screen.kind === "sentence") {
+      const question = screen.question;
+      const sentences = screen.task.passage.paragraphs.reduce((all, paragraph) => all.concat(paragraph), []);
+      expected = sentences[question.answer] || "Selected sentence";
+      given = typeof answer.response === "number" ? sentences[answer.response] || "No answer" : "No answer";
+    } else if (screen.kind === "mcq") {
+      const question = screen.question;
+      expected = question.options[question.answer];
+      given = typeof answer.response === "number" ? question.options[answer.response] : "No answer";
+    } else if (["choose", "build"].includes(screen.kind)) {
+      const item = screen.item;
+      expected = screen.kind === "build" ? item.answer.join(" ") : item.options[item.answer];
+      if (screen.kind === "build") given = Array.isArray(answer.response) ? answer.response.join(" ") : "No answer";
+      else given = typeof answer.response === "number" ? item.options[answer.response] : "No answer";
+    } else if (screen.kind === "words") {
+      const passage = document.createElement("div");
+      passage.innerHTML = screen.task.html;
+      expected = Array.from(passage.querySelectorAll(".exam-word")).map(word => word.dataset.answer).join(", ");
+      given = Array.isArray(answer.response) ? answer.response.join(", ") : "No answer";
+    }
+    return {
+      taskId: exam.lessonId || officialTaskKey(screen.task),
+      title: screen.task.title,
+      correct: answer.correct === answer.possible,
+      expected: expected,
+      given: given
+    };
+  }
+
+  function showPracticeFeedback(screen) {
+    const feedback = correctionFor(screen);
+    feedbackActive = true;
+    pauseModuleTimer();
+    nextBtn.disabled = true;
+    const panel = document.createElement("section");
+    panel.className = "practice-feedback";
+    panel.setAttribute("role", "status");
+    const heading = document.createElement("h3");
+    heading.textContent = !feedback ? "Response saved" : feedback.correct ? "Correct" : "Review this correction";
+    const result = document.createElement("p");
+    result.className = !feedback ? "" : feedback.correct ? "feedback-correct" : "feedback-incorrect";
+    result.textContent = !feedback ? "Compare your response with the directions and self-check. There is no automatic language score." : feedback.correct ? "Good work. Check the tip, then continue." : "Your answer: " + feedback.given + (feedback.expected ? " · Expected: " + feedback.expected : "");
+    const tip = document.createElement("p");
+    tip.className = "feedback-tip";
+    tip.textContent = "TOEFL tip: " + PerformanceAnalyzer.taskTip(exam.lessonId || screen.task.type);
+    const cont = document.createElement("button");
+    cont.type = "button";
+    cont.className = "primary-button";
+    cont.textContent = "Continue lesson";
+    cont.addEventListener("click", () => {
+      if (feedback) practiceCorrections.push(feedback);
+      panel.remove();
+      feedbackActive = false;
+      nextBtn.disabled = false;
+      cleanupCurrent();
+      const isLast = screenIndex >= currentEntry.screens.length - 1;
+      if (!isLast) resumeModuleTimer();
+      transitioning = true;
+      if (!isLast) {
+        screenIndex++;
+        showScreen();
+      } else {
+        finishModule(false);
+      }
+      transitioning = false;
+    });
+    panel.append(heading, result, tip, cont);
+    $("#exam-stage").appendChild(panel);
+    cont.focus();
+  }
+
   function handleNext() {
-    if (!current || nextBtn.disabled || transitioning) return;
+    if (!current || nextBtn.disabled || transitioning || feedbackActive) return;
     if (!current.validate()) return;
     transitioning = true;
     collectCurrent();
+    const screen = current.screen;
+    const needsFeedback = mode === "practice" && !["writing-self", "speaking-self", "listen", "interview-intro"].includes(screen.kind);
+    if (needsFeedback) {
+      transitioning = false;
+      showPracticeFeedback(screen);
+      return;
+    }
     cleanupCurrent();
     if (screenIndex < currentEntry.screens.length - 1) {
       screenIndex++;
@@ -274,6 +385,22 @@
     }
   }
 
+  function taskDirections(task) {
+    return ({
+      "complete-words": "Read the whole paragraph. Type only the missing letters for each blank; use context, tense, and word form. " + (task.instruction || ""),
+      reading: "Read the passage and answer every question. Use the question to locate evidence. If a question asks you to select a sentence, click one sentence in the stated paragraph.",
+      "listen-choose": "Listen to each short statement or question once, then choose the most appropriate response from the four options. You must play the audio before continuing.",
+      listening: "Listen to the recording once; it cannot be replayed. You may take notes on paper. Continue to the questions only after the audio ends or the fallback appears.",
+      "build-sentence": "Read the prompt, then tap the words in a grammatical order to build an appropriate reply. Use every word exactly once and check the subject and verb.",
+      email: "Write an email for the situation. Include a suitable greeting and closing, cover every bullet point, and make any requested action clear. The word count is a guide.",
+      discussion: "Read the professor’s question and both classmate posts. Write your own contribution of at least 100 words, state your position, refer to a classmate, and give a specific example.",
+      "listen-repeat": "Listen to each sentence once, then repeat it exactly with clear rhythm and intonation. Allow microphone access or use the spoken-answer fallback, then complete the self-rating.",
+      interview: "Listen to each interviewer question once. There is no preparation time; answer directly with a reason and example within the 45-second response timer.",
+      "writing-self": "This untimed website self-check is not an official test screen. Compare your response with the prompt and rate each listed criterion honestly.",
+      "speaking-self": "This untimed website self-check is not an official test screen. Rate clarity, fluency, vocabulary, grammar, and topic development honestly."
+    })[task.type] || "Read the directions and complete the task before continuing.";
+  }
+
   function showDirection() {
     cleanupCurrent();
     stopModuleTimer();
@@ -294,15 +421,23 @@
     card.appendChild(el("h1", "", currentEntry.module.title));
     const intro = currentEntry.moduleIndex === 0 ? currentEntry.section.intro : "Continue when you are ready. Once you begin, you cannot return to the previous module.";
     card.appendChild(el("p", "", intro));
-    const list = el("ul", "exam-direction-list");
-    const tips = {
-      reading: ["Read the question before searching the passage.", "For Complete the Words, use the whole sentence and word form.", "Unanswered items are scored as incorrect when time expires."],
-      listening: ["Each recording plays only once.", "You may take notes on paper, as allowed on the official test.", "Do not refresh or leave the page during a recording."],
-      writing: ["Cover every required point and review your language.", "The word count is a guide, not an automatic language score.", "The next screen is a separate practice self-check, not an official test screen."],
-      speaking: ["There is no preparation time.", "Allow microphone access to record, or respond aloud and use the fallback.", "Each prompt plays once; use the response timer."]
-    };
-    (tips[currentEntry.section.id] || []).forEach(tip => list.appendChild(el("li", "", tip)));
+    card.appendChild(el("h2", "exam-directions-heading", "Exercise directions"));
+    const list = el("ul", "exam-direction-list exam-task-directions");
+    const directedTasks = [...new Map(currentEntry.screens.map(screen => [screen.task.id, screen.task])).values()];
+    directedTasks.forEach(task => {
+      const item = el("li");
+      item.appendChild(el("strong", "", task.title + ": "));
+      item.appendChild(document.createTextNode(taskDirections(task)));
+      list.appendChild(item);
+    });
     card.appendChild(list);
+    const notes = {
+      reading: "Unanswered items are scored as incorrect when time expires. Read each question before searching the passage.",
+      listening: "Each recording plays only once. Notes on paper are allowed; do not refresh or leave during audio.",
+      writing: "Cover every required point. Any separate self-check is a website addition, not an official test screen or automatic language score.",
+      speaking: "There is no preparation time. Allow microphone access or use the fallback; each prompt plays once."
+    };
+    if (notes[currentEntry.section.id]) card.appendChild(el("p", "exam-note", notes[currentEntry.section.id]));
     if (currentEntry.module.variantTasks) card.appendChild(el("p", "exam-route-note", "Your second module has been selected from your Module 1 performance."));
     if (currentEntry.module.practiceOnly) card.appendChild(el("div", "exam-disclaimer", "This untimed self-check is added by the practice website. It is not part of the official TOEFL test and is not AI scoring."));
     stage.appendChild(card);
@@ -1073,7 +1208,7 @@
       card.appendChild(box);
     });
     stage.appendChild(card);
-    setNext(mode === "placement" ? "Continue to Speaking" : "Continue to Speaking", true);
+    setNext("Continue to Speaking", true);
     current.validate = () => task.items.every(item => ratings[item.id] !== null && ratings[item.id] !== undefined);
     current.collect = () => record(screen, { correct: 0, possible: 0, answered: true, selfRatings: Object.assign({}, ratings) });
   }
@@ -1159,7 +1294,9 @@
     }
     scores.speaking = speakingWeight ? Math.round(speakingWeighted / speakingWeight) : 0;
 
-    const overall = Math.round(SKILL_ORDER.reduce((sum, skill) => sum + scores[skill], 0) / SKILL_ORDER.length);
+    Object.keys(scores).forEach(skill => { if (!activeSkills.includes(skill)) delete scores[skill]; });
+    const gradedSkills = activeSkills.filter(skill => Object.prototype.hasOwnProperty.call(scores, skill));
+    const overall = Math.round(gradedSkills.reduce((sum, skill) => sum + scores[skill], 0) / Math.max(1, gradedSkills.length));
     return { scores: scores, overall: overall, level: levelFor(overall) };
   }
 
@@ -1167,7 +1304,7 @@
     const needFor = skill => (100 - Store.sectionMastery(skill)) * 0.65 + (100 - (scores[skill] == null ? 50 : scores[skill])) * 0.35;
     return SKILL_ORDER.reduce((all, skill) => all.concat(CONTENT[skill].lessons.map(lesson => ({ skill: skill, lesson: lesson }))), []).sort((a, b) => {
       const delta = needFor(b.skill) - needFor(a.skill);
-      return delta || Store.lessonStars(a.lesson.id) - Store.lessonStars(b.lesson.id);
+      return delta || (Store.lessonScore(a.lesson.id) || 0) - (Store.lessonScore(b.lesson.id) || 0);
     });
   }
 
@@ -1179,18 +1316,19 @@
     started = false;
     clearStage();
     const wrap = el("section", "exam-results");
+    const resultName = ({ placement: "Level test", practice: "Guided lesson", mock: "Mock test 1", mock2: "Mock test 2", final: "Final test" })[mode];
     const header = el("header", "exam-results-header");
-    header.appendChild(el("div", "exam-eyebrow", mode === "placement" ? "Placement complete" : "Final mock complete"));
-    header.appendChild(el("h1", "", mode === "placement" ? "Your starting level" : "Your practice results"));
-    header.appendChild(el("p", "", mode === "placement" ? "Use this baseline to choose your practice order. Retake it later if you want a fresh starting point." : "Compare these results with your placement baseline, then keep practicing any weaker sections."));
+    header.appendChild(el("div", "exam-eyebrow", resultName + " complete"));
+    header.appendChild(el("h1", "", mode === "placement" ? "Your starting level" : mode === "final" ? "Your final grade and level" : "Your practice results"));
+    header.appendChild(el("p", "", mode === "placement" ? "Use this baseline to choose your practice order. Retake it later if you want a fresh starting point." : mode === "final" ? "Compare your final result with the level-test baseline and use the corrections below for your next study plan." : "Review the corrections and TOEFL tips, then continue with the recommended practice."));
     const overall = el("div", "exam-overall");
     overall.appendChild(el("b", "", result.overall + "%"));
-    overall.appendChild(el("span", "", result.level));
+    overall.appendChild(el("span", "", result.level + " · unofficial practice level"));
     header.appendChild(overall);
     wrap.appendChild(header);
 
     const grid = el("div", "exam-score-grid");
-    SKILL_ORDER.forEach(skill => {
+    activeSkills.forEach(skill => {
       const score = result.scores[skill] || 0;
       const card = el("article", "exam-score-card");
       const head = el("div", "exam-score-head");
@@ -1204,7 +1342,7 @@
       track.appendChild(fill);
       card.appendChild(track);
       const baseline = Store.state.placement.scores;
-      if (mode === "final" && baseline && baseline[skill] != null) {
+      if (mode !== "placement" && mode !== "practice" && baseline && baseline[skill] != null) {
         const delta = score - baseline[skill];
         card.appendChild(el("div", "exam-comparison", `Placement ${baseline[skill]}% · ${delta >= 0 ? "+" : ""}${delta} points`));
       }
@@ -1212,41 +1350,64 @@
     });
     wrap.appendChild(grid);
 
-    const recommendations = recommendationsFor(result.scores).slice(0, 3);
+    const recommendations = recommendationsFor(result.scores).filter(entry => mode !== "practice" || entry.skill === exam.skillId).slice(0, 3);
     const recBox = el("section", "exam-recommendations");
     recBox.appendChild(el("h2", "", mode === "placement" ? "Your recommended practice order" : "What to practice next"));
     const list = el("ol");
     recommendations.forEach(entry => {
       const item = el("li");
       const link = el("a", "exam-link", SKILL_META[entry.skill].name + " · " + entry.lesson.title);
-      link.href = `lesson.html?skill=${entry.skill}&lesson=${entry.lesson.id}`;
+      link.href = `exam.html?mode=practice&skill=${entry.skill}&lesson=${entry.lesson.id}`;
       item.appendChild(link);
-      item.appendChild(el("span", "", ` — ${Store.lessonStars(entry.lesson.id)}/3 stars`));
+      const score = Store.lessonScore(entry.lesson.id);
+      item.appendChild(el("span", "", score === null ? " — Not started" : ` — Best lesson score ${score}%`));
       list.appendChild(item);
     });
     recBox.appendChild(list);
     wrap.appendChild(recBox);
-    wrap.appendChild(el("div", "exam-disclaimer", exam.disclaimer + " Percentages are practice indicators, not converted ETS band scores."));
+
+    const analysis = PerformanceAnalyzer.analyze(Store.state, stored ? null : result);
+    const analysisBox = el("section", "exam-recommendations performance-analysis");
+    analysisBox.appendChild(el("h2", "", "On-device performance analysis"));
+    analysisBox.appendChild(el("p", "", analysis.summary + (analysis.delta === null ? "" : ` Latest full-test change from baseline: ${analysis.delta >= 0 ? "+" : ""}${analysis.delta} points.`)));
+    const tipList = el("ul");
+    analysis.tips.forEach(text => tipList.appendChild(el("li", "", text)));
+    analysisBox.appendChild(tipList);
+    analysisBox.appendChild(el("p", "exam-disclaimer", "Transparent rules analyze only the answers saved in this browser. This is not AI essay/speech scoring, an official ETS grade, or a band prediction."));
+    wrap.appendChild(analysisBox);
+
+    const corrections = result.corrections || [];
+    if (corrections.length) {
+      const correctionBox = el("section", "exam-recommendations correction-review");
+      correctionBox.appendChild(el("h2", "", "Correction review"));
+      corrections.slice(0, 12).forEach(correction => {
+        const item = el("article", "correction-item");
+        item.appendChild(el("h3", "", (correction.correct ? "✓ " : "↻ ") + correction.title));
+        if (!correction.correct) item.appendChild(el("p", "", "Your answer: " + correction.given + (correction.expected ? " · Expected: " + correction.expected : "")));
+        item.appendChild(el("p", "feedback-tip", "TOEFL tip: " + PerformanceAnalyzer.taskTip(correction.taskId)));
+        correctionBox.appendChild(item);
+      });
+      wrap.appendChild(correctionBox);
+    }
+    wrap.appendChild(el("div", "exam-disclaimer", exam.disclaimer + " Percentages are practice indicators, not converted ETS scores."));
 
     const actions = el("div", "exam-results-actions");
-    if (mode === "placement") {
-      const start = el("a", "exam-next", "Start recommended practice");
-      start.href = `lesson.html?skill=${recommendations[0].skill}&lesson=${recommendations[0].lesson.id}`;
+    if (recommendations.length) {
+      const start = el("a", "exam-next", mode === "placement" ? "Start recommended practice" : "Practice a recommended lesson");
+      start.href = `exam.html?mode=practice&skill=${recommendations[0].skill}&lesson=${recommendations[0].lesson.id}`;
       actions.appendChild(start);
-      const retake = el("a", "exam-secondary", "Retake placement");
-      retake.href = "exam.html?mode=placement";
-      actions.appendChild(retake);
-    } else {
-      const home = el("a", "exam-next", "Back to study plan");
-      home.href = "index.html";
-      actions.appendChild(home);
-      const retake = el("a", "exam-secondary", "Retake final mock");
-      retake.href = "exam.html?mode=final";
-      actions.appendChild(retake);
     }
-    const dashboard = el("a", "exam-secondary", "Dashboard");
-    dashboard.href = "index.html";
-    actions.appendChild(dashboard);
+    const home = el("a", mode === "placement" ? "exam-secondary" : "exam-next", "Back to study plan");
+    home.href = "index.html";
+    actions.appendChild(home);
+    const retake = el("a", "exam-secondary", "Retake " + resultName.toLowerCase());
+    retake.href = "exam.html?mode=" + mode + (mode === "practice" ? `&skill=${exam.skillId}&lesson=${exam.lessonId}` : "");
+    actions.appendChild(retake);
+    if (["mock", "mock2"].includes(mode) && Store.readiness().finalUnlocked) {
+      const finalLink = el("a", "exam-next", "Continue to final test");
+      finalLink.href = "exam.html?mode=final";
+      actions.appendChild(finalLink);
+    }
     wrap.appendChild(actions);
     stage.appendChild(wrap);
     document.title = "Results · TOEFL Trainer";
@@ -1260,8 +1421,14 @@
     cleanupCurrent();
     stopModuleTimer();
     const result = computeScores();
-    if (mode === "placement") Store.recordPlacement(result.scores, result.overall, result.level);
-    else Store.recordFinalMock(result.scores, result.overall, result.level);
+    result.corrections = mode === "practice" ? practiceCorrections.slice() : correctionsForResults();
+    if (mode === "practice") result.skillId = exam.skillId;
+    if (mode === "placement") {
+      result.isBaseline = true;
+      Store.recordPlacement(result.scores, result.overall, result.level, result.corrections);
+    } else if (mode === "practice") Store.recordPracticeResult(exam.skillId, exam.lessonId, result);
+    else if (mode === "final") Store.recordFinalMock(result.scores, result.overall, result.level, result.corrections);
+    else Store.recordMock(mode, result.scores, result.overall, result.level, result.corrections);
     renderResults(result, false);
   }
 
@@ -1275,31 +1442,56 @@
   }
 
   function officialTaskKey(task) {
+    if (task.type === "complete-words") return "read-words";
     if (task.type === "reading") return task.id.includes("academic") ? "read-academic" : "read-daily";
     if (task.type === "listening") {
       if (task.id.includes("conversation")) return "listen-conversation";
       if (task.id.includes("announcement")) return "listen-announcement";
       return "listen-talk";
     }
-    return task.type;
+    return ({
+      "listen-choose": "listen-choose",
+      "build-sentence": "build-sentence",
+      email: "write-email",
+      discussion: "write-discussion",
+      "listen-repeat": "speak-repeat",
+      interview: "speak-interview"
+    })[task.type] || task.type;
+  }
+
+  function correctionsForResults() {
+    const corrections = [];
+    modules.forEach(entry => (entry.screens || []).forEach(screen => {
+      const answer = answers[screen.key];
+      if (!answer || !answer.possible) return;
+      const correction = correctionFor(screen);
+      if (correction) corrections.push(correction);
+    }));
+    return corrections;
   }
 
   function renderLocked() {
     hideChrome();
     clearStage();
     const readiness = Store.readiness();
+    const isFinal = mode === "final";
     const wrap = el("section", "exam-welcome");
     const card = el("div", "exam-welcome-card");
-    card.appendChild(el("div", "exam-eyebrow", "Step 3 · Final mock"));
-    card.appendChild(el("h1", "", "Complete your practice first"));
-    card.appendChild(el("p", "exam-welcome-lead", "The final mock unlocks after your placement check and at least two stars in every one of the 12 practice lessons."));
+    card.appendChild(el("div", "exam-eyebrow", isFinal ? "Step 4 · Final test" : "Step 3 · Mock tests"));
+    card.appendChild(el("h1", "", isFinal ? "Complete your preparation first" : "Build your baseline first"));
+    card.appendChild(el("p", "exam-welcome-lead", isFinal ? "The final test unlocks after the level test, at least one mock, and a best score of 70% or higher in every lesson. These are website study goals, not official ETS requirements." : "Mock tests unlock after the level test and four completed guided lessons. You can keep practicing and retake lessons to improve your scores."));
     const list = el("ul", "exam-lock-list");
-    list.appendChild(el("li", "", (readiness.placementDone ? "✓" : "○") + " Placement check completed"));
-    list.appendChild(el("li", "", (readiness.qualified === readiness.total ? "✓" : "○") + ` Lessons with 2★ or higher: ${readiness.qualified}/${readiness.total}`));
+    list.appendChild(el("li", "", (readiness.placementDone ? "✓" : "○") + " Level test completed"));
+    if (isFinal) {
+      list.appendChild(el("li", "", (readiness.mockDone ? "✓" : "○") + " At least one mock test completed"));
+      list.appendChild(el("li", "", (readiness.qualified === readiness.total ? "✓" : "○") + ` Lessons with a best score of 70%+: ${readiness.qualified}/${readiness.total}`));
+    } else {
+      list.appendChild(el("li", "", (readiness.completed >= 4 ? "✓" : "○") + ` Guided lessons completed: ${Math.min(readiness.completed, 4)}/4`));
+    }
     card.appendChild(list);
     const actions = el("div", "exam-welcome-actions");
-    const practice = el("a", "exam-next", "Go to practice path");
-    practice.href = "index.html#practice-section";
+    const practice = el("a", "exam-next", "Go to guided practice");
+    practice.href = "index.html#practice";
     actions.appendChild(practice);
     const home = el("a", "exam-secondary", "Dashboard");
     home.href = "index.html";
@@ -1316,7 +1508,8 @@
     cleanupCurrent();
     current = null;
     clearStage();
-    if (mode === "final" && !Store.readiness().unlocked) { renderLocked(); return; }
+    const readiness = Store.readiness();
+    if ((mode === "final" && !readiness.finalUnlocked) || (["mock", "mock2"].includes(mode) && !readiness.mockUnlocked)) { renderLocked(); return; }
     if (mode === "placement" && params.get("view") === "results" && Store.state.placement.completed) {
       renderResults(Store.state.placement, true);
       return;
@@ -1326,11 +1519,12 @@
     const seconds = exam.sections.reduce((sum, section) => sum + section.modules.reduce((moduleSum, module) => moduleSum + (module.seconds || 0), 0), 0);
     const wrap = el("section", "exam-welcome");
     const card = el("div", "exam-welcome-card");
-    card.appendChild(el("div", "exam-eyebrow", mode === "final" ? "Step 3 · Unlocked" : "Step 1 · Baseline"));
+    const stepLabel = ({ placement: "Step 1 · Baseline", practice: "Step 2 · Guided lesson", mock: "Step 3 · Mock test", mock2: "Step 3 · Mock test", final: "Step 4 · Final test" })[mode];
+    card.appendChild(el("div", "exam-eyebrow", stepLabel));
     card.appendChild(el("h1", "", exam.title));
     card.appendChild(el("p", "exam-welcome-lead", exam.description));
     const facts = el("div", "exam-facts");
-    [["4", "sections"], [String(Math.round(seconds / 60)) + " min", "maximum timed modules"], [String(taskTypes.size), "task types"]].forEach(fact => {
+    [[String(activeSkills.length), activeSkills.length === 1 ? "skill" : "sections"], [seconds ? String(Math.round(seconds / 60)) + " min" : "Untimed", "maximum timed modules"], [String(taskTypes.size), taskTypes.size === 1 ? "task type" : "task types"]].forEach(fact => {
       const box = el("div", "exam-fact");
       box.appendChild(el("b", "", fact[0]));
       box.appendChild(el("span", "", fact[1]));
@@ -1339,7 +1533,8 @@
     card.appendChild(facts);
     card.appendChild(el("div", "exam-disclaimer", exam.disclaimer));
     const actions = el("div", "exam-welcome-actions");
-    const start = el("button", "exam-next", mode === "final" ? "Begin final mock" : "Begin placement");
+    const startLabel = ({ placement: "Begin level test", practice: "Begin guided lesson", mock: "Begin mock test 1", mock2: "Begin mock test 2", final: "Begin final test" })[mode];
+    const start = el("button", "exam-next", startLabel);
     start.type = "button";
     start.id = "exam-start";
     start.addEventListener("click", startExam);
@@ -1361,6 +1556,8 @@
   function startExam() {
     if (started) return;
     answers = {};
+    practiceCorrections = [];
+    feedbackActive = false;
     modules.forEach(entry => { entry.screens = null; entry.route = null; });
     moduleIndex = 0;
     screenIndex = 0;

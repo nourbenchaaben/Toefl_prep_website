@@ -384,5 +384,96 @@ const finalExam = {
   ]
 };
 
-const EXAM_CONTENT = { placement: placementExam, final: finalExam };
-if (typeof window !== "undefined") window.EXAM_CONTENT = EXAM_CONTENT;
+/* ---------- Guided lessons and separate mock tests ---------- */
+function guidedReview(skillId, lessonId, prefix) {
+  if (skillId === "writing") {
+    const isEmail = lessonId === "write-email";
+    return {
+      id: prefix + "-review",
+      type: "writing-self",
+      title: "Review your writing — correction and self-check",
+      items: [{
+        id: isEmail ? "email" : "discussion",
+        label: isEmail ? "Write an Email" : "Academic Discussion",
+        hint: isEmail ? "Check the greeting, required points, request, closing, grammar, and tone." : "Check your position, classmate reference, example, contribution, and language accuracy."
+      }]
+    };
+  }
+  if (lessonId === "speak-interview") return speakingReview(prefix + "-review");
+  return null;
+}
+
+function buildPracticeExam(skillId, lessonId) {
+  const lesson = examLesson(skillId, lessonId);
+  if (!lesson) return null;
+  const prefix = "guided-" + lessonId;
+  let modules = [];
+  const module = (suffix, seconds, tasks) => ({ id: prefix + "-" + suffix, title: lesson.title + " · Timed practice", seconds: seconds, tasks: tasks });
+  switch (lessonId) {
+    case "read-words":
+      modules = [module("words", 600, lesson.texts.map((text, index) => existingWordsTask(prefix + "-words-" + index, index)))];
+      break;
+    case "read-daily":
+      modules = [module("daily", 900, lesson.texts.map((text, index) => existingDailyTask(prefix + "-daily-" + index, index)))];
+      break;
+    case "read-academic":
+      modules = [module("academic", 600, [existingAcademicTask(prefix + "-academic", 5)])];
+      break;
+    case "listen-choose":
+      modules = [module("choose", 480, [existingChooseTask(prefix + "-choose", 4)])];
+      break;
+    case "listen-conversation":
+    case "listen-announcement":
+    case "listen-talk":
+      modules = [module("listening", lessonId === "listen-talk" ? 600 : 480, [existingListeningTask(prefix + "-listening", lessonId)])];
+      break;
+    case "build-sentence":
+      modules = [module("build", 360, [existingBuildTask(prefix + "-build", 10)])];
+      break;
+    case "write-email":
+      modules = lesson.tasks.map((task, index) => module("email-" + index, 420, [existingEmailTask(prefix + "-email-" + index, index, index === 0 ? "Club Coordinator" : "Course Support Team", index === 0 ? "Saturday camping trip" : "Unit 4 videos and assignment deadline")]));
+      break;
+    case "write-discussion":
+      modules = lesson.tasks.map((task, index) => module("discussion-" + index, 600, [existingDiscussionTask(prefix + "-discussion-" + index, index)]));
+      break;
+    case "speak-repeat":
+      modules = [module("repeat", 240, [existingRepeatTask(prefix + "-repeat", 7)])];
+      break;
+    case "speak-interview":
+      modules = [module("interview", 240, [existingInterviewTask(prefix + "-interview", 4)])];
+      break;
+  }
+  const review = guidedReview(skillId, lessonId, prefix);
+  if (review) modules.push({ id: prefix + "-review-module", title: "Correction and self-check", seconds: 0, practiceOnly: true, tasks: [review] });
+  return {
+    id: "practice",
+    practice: true,
+    skillId: skillId,
+    lessonId: lessonId,
+    activeSkills: [skillId],
+    title: lesson.title + " — Guided practice",
+    subtitle: "TOEFL-format lesson with corrections",
+    description: "Read the directions, complete the timed tasks, and review a correction and a TOEFL-specific tip after every response. The timer pauses while you read feedback.",
+    disclaimer: "Guided practice only. Corrections and analysis are rule-based and on-device; Writing and Speaking also use your self-rating. This is not AI scoring or an official ETS result.",
+    sections: [{ id: skillId, title: SKILL_META[skillId].name, intro: lesson.intro, modules: modules }]
+  };
+}
+
+function makeMockExam(number) {
+  return Object.assign({}, finalExam, {
+    id: "mock" + number,
+    mockNumber: number,
+    title: "Mock Test " + number,
+    subtitle: "Timed practice before the final test",
+    description: "A full TOEFL-style mock with directions, module timers, adaptive Reading and Listening, and a correction review at the end. Use it to measure progress before the final test.",
+    disclaimer: "Unofficial mock test. Reading and Listening use a shortened item set with official base section times. Writing and Speaking include self-ratings; this is not an official ETS score.",
+    sections: finalExam.sections,
+    activeSkills: SKILL_ORDER.slice()
+  });
+}
+
+const EXAM_CONTENT = { placement: placementExam, final: finalExam, mock: makeMockExam(1), mock2: makeMockExam(2) };
+if (typeof window !== "undefined") {
+  window.EXAM_CONTENT = EXAM_CONTENT;
+  window.buildPracticeExam = buildPracticeExam;
+}

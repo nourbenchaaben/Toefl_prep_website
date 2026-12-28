@@ -1,20 +1,18 @@
-/* Progress store — localStorage backed.
-   Version 2 adds placement results, best lesson mastery, and final-mock attempts
-   while preserving XP/streak data from the original site. */
+/* Local progress store for the TOEFL-style study flow.
+   Version 3 stores numeric lesson scores, separate practice/mock/final attempts,
+   and correction history. Legacy star and final-result data remain readable. */
 const Store = (() => {
   const KEY = "toefl_trainer_v1";
-  const DAY = 24 * 60 * 60 * 1000;
 
   function defaults() {
     return {
-      version: 2,
-      xp: 0,
-      streak: { count: 0, last: null },
-      daily: { date: null, xp: 0 },
+      version: 3,
       done: {},
-      dailyGoal: 50,
-      placement: { completed: false, completedAt: null, attempts: 0, scores: null, overall: null, level: null },
-      finalMock: { attempts: [] }
+      placement: { completed: false, completedAt: null, attempts: 0, scores: null, overall: null, level: null, corrections: [] },
+      practice: { attempts: [] },
+      mocks: { attempts: [] },
+      finalMock: { attempts: [] },
+      corrections: []
     };
   }
 
@@ -24,17 +22,33 @@ const Store = (() => {
       const saved = JSON.parse(localStorage.getItem(KEY));
       if (!saved || typeof saved !== "object") return base;
       const merged = Object.assign(base, saved);
-      merged.streak = Object.assign({ count: 0, last: null }, saved.streak || {});
-      merged.daily = Object.assign({ date: null, xp: 0 }, saved.daily || {});
       merged.done = saved.done && typeof saved.done === "object" ? saved.done : {};
-      merged.placement = Object.assign(base.placement, saved.placement || {});
+      merged.placement = Object.assign({ completed: false, completedAt: null, attempts: 0, scores: null, overall: null, level: null, corrections: [] }, saved.placement || {});
+      merged.practice = Object.assign({ attempts: [] }, saved.practice || {});
+      merged.mocks = Object.assign({ attempts: [] }, saved.mocks || {});
       merged.finalMock = Object.assign({ attempts: [] }, saved.finalMock || {});
-      if (!Array.isArray(merged.finalMock.attempts)) merged.finalMock.attempts = [];
-      merged.version = 2;
+      ["practice", "mocks", "finalMock"].forEach(key => {
+        if (!Array.isArray(merged[key].attempts)) merged[key].attempts = [];
+      });
+      merged.corrections = Array.isArray(saved.corrections) ? saved.corrections : [];
+      merged.version = 3;
+      // Migrate the former single finalMock result without discarding it.
+      if (!merged.finalMock.attempts.length && typeof merged.finalMock.overall === "number") {
+        merged.finalMock.attempts.push({
+          date: merged.finalMock.completedAt || new Date().toISOString(),
+          scores: Object.assign({}, merged.finalMock.scores || {}),
+          overall: merged.finalMock.overall,
+          level: merged.finalMock.level,
+          corrections: []
+        });
+      }
+      // Gamified fields from version 2 are deliberately not carried forward.
+      delete merged.xp;
+      delete merged.streak;
+      delete merged.daily;
+      delete merged.dailyGoal;
       return merged;
-    } catch (e) {
-      return base;
-    }
+    } catch (e) { return base; }
   }
 
   function save(state) {
@@ -42,134 +56,140 @@ const Store = (() => {
   }
 
   let state = load();
-
   function today() { return new Date().toISOString().slice(0, 10); }
-  function yesterday() { return new Date(Date.now() - DAY).toISOString().slice(0, 10); }
-  function starsFor(mistakes, selfAverage) {
-    const objectiveStars = mistakes <= 0 ? 3 : mistakes <= 2 ? 2 : 1;
-    // Productive lessons optionally include a 0–1 self-check average. Objective
-    // lessons omit it and retain the original mistake-based behavior.
-    if (selfAverage === null || selfAverage === undefined || Number.isNaN(Number(selfAverage))) return objectiveStars;
-    const self = Math.max(0, Math.min(1, Number(selfAverage)));
-    const combined = Math.round((objectiveStars / 3 * 100) * 0.4 + self * 100 * 0.6);
-    return combined >= 85 ? 3 : combined >= 65 ? 2 : 1;
+  function masteryForStars(stars) { return [0, 60, 80, 100][stars] || 0; }
+
+  function lessonScore(id) {
+    const entry = state.done[id];
+    if (!entry) return null;
+    if (typeof entry.bestScore === "number") return entry.bestScore;
+    if (typeof entry.lastScore === "number") return entry.lastScore;
+    if (typeof entry.score === "number") return entry.score;
+    return entry.stars ? masteryForStars(entry.stars) : null;
   }
 
-  function touchStreak() {
-    if (state.streak.last !== today()) {
-      state.streak.count = state.streak.last === yesterday() ? state.streak.count + 1 : 1;
-      state.streak.last = today();
-    }
-  }
+  function lessonDone(id) { return !!state.done[id]; }
 
-  function addXP(xp) {
-    state.xp += xp;
-    if (state.daily.date !== today()) state.daily = { date: today(), xp: 0 };
-    state.daily.xp += xp;
-    touchStreak();
-  }
-
-  function completeLesson(skillId, lessonId, xp, mistakes, selfAverage) {
+  function recordPracticeResult(skillId, lessonId, result) {
     const previous = state.done[lessonId];
-    const first = !previous;
-    const earnedStars = starsFor(mistakes, selfAverage);
-    const bestStars = Math.max(earnedStars, previous ? (previous.stars || 0) : 0);
-    const attempts = (previous ? (previous.attempts || 1) : 0) + 1;
-    if (!first) xp = Math.max(5, Math.round(xp / 2)); // replay earns half XP, minimum 5
-
+    const score = Math.max(0, Math.min(100, Math.round(result.overall == null ? (result.scores[skillId] || 0) : result.overall)));
+    const previousBest = previous ? lessonScore(lessonId) : null;
+    const bestScore = previousBest === null ? score : Math.max(score, previousBest);
+    const attempts = (previous ? (previous.attempts || 0) : 0) + 1;
+    const corrections = Array.isArray(result.corrections) ? result.corrections.slice(0, 30) : [];
     state.done[lessonId] = {
       skill: skillId,
       date: today(),
-      stars: bestStars,
-      lastStars: earnedStars,
-      mistakes: mistakes,
+      bestScore: bestScore,
+      lastScore: score,
       attempts: attempts,
-      mastery: masteryForStars(bestStars)
+      mastery: bestScore,
+      corrections: corrections
     };
-    addXP(xp);
-    save(state);
-    return { xpEarned: xp, firstTime: first, stars: earnedStars, bestStars: bestStars };
-  }
-
-  function recordPlacement(scores, overall, level) {
-    state.placement = {
-      completed: true,
-      completedAt: new Date().toISOString(),
-      attempts: (state.placement.attempts || 0) + 1,
-      scores: Object.assign({}, scores),
-      overall: overall,
-      level: level
-    };
-    addXP(30);
-    save(state);
-    return state.placement;
-  }
-
-  function recordFinalMock(scores, overall, level) {
     const attempt = {
-      date: new Date().toISOString(),
-      scores: Object.assign({}, scores),
-      overall: overall,
-      level: level
+      date: new Date().toISOString(), skillId: skillId, lessonId: lessonId,
+      score: score, overall: score, scores: Object.assign({}, result.scores), level: result.level,
+      corrections: corrections
     };
-    state.finalMock.attempts.push(attempt);
-    // Keep storage bounded; the most recent 20 attempts are enough for progress history.
-    if (state.finalMock.attempts.length > 20) state.finalMock.attempts = state.finalMock.attempts.slice(-20);
-    addXP(100);
+    state.practice.attempts.push(attempt);
+    if (state.practice.attempts.length > 60) state.practice.attempts = state.practice.attempts.slice(-60);
+    corrections.forEach(correction => {
+      state.corrections.unshift(Object.assign({ date: attempt.date, skillId: skillId, lessonId: lessonId }, correction));
+    });
+    if (state.corrections.length > 80) state.corrections = state.corrections.slice(0, 80);
     save(state);
     return attempt;
   }
 
-  function lessonDone(id) { return !!state.done[id]; }
-  function lessonStars(id) { return state.done[id] ? (state.done[id].stars || 0) : 0; }
-  function masteryForStars(stars) { return [0, 60, 80, 100][stars] || 0; }
+  function recordPlacement(scores, overall, level, corrections) {
+    state.placement = {
+      completed: true, completedAt: new Date().toISOString(),
+      attempts: (state.placement.attempts || 0) + 1,
+      scores: Object.assign({}, scores), overall: overall, level: level,
+      corrections: Array.isArray(corrections) ? corrections.slice(0, 30) : []
+    };
+    save(state);
+    return state.placement;
+  }
+
+  function recordMock(mode, scores, overall, level, corrections) {
+    const attempt = {
+      mode: mode, date: new Date().toISOString(), scores: Object.assign({}, scores),
+      overall: overall, level: level,
+      corrections: Array.isArray(corrections) ? corrections.slice(0, 30) : []
+    };
+    state.mocks.attempts.push(attempt);
+    if (state.mocks.attempts.length > 20) state.mocks.attempts = state.mocks.attempts.slice(-20);
+    save(state);
+    return attempt;
+  }
+
+  function recordFinalMock(scores, overall, level, corrections) {
+    const attempt = {
+      date: new Date().toISOString(), scores: Object.assign({}, scores), overall: overall, level: level,
+      corrections: Array.isArray(corrections) ? corrections.slice(0, 30) : []
+    };
+    // Top-level fields keep older result bookmarks and data readers compatible.
+    state.finalMock.completed = true;
+    state.finalMock.completedAt = attempt.date;
+    state.finalMock.scores = Object.assign({}, scores);
+    state.finalMock.overall = overall;
+    state.finalMock.level = level;
+    state.finalMock.attempts.push(attempt);
+    if (state.finalMock.attempts.length > 20) state.finalMock.attempts = state.finalMock.attempts.slice(-20);
+    save(state);
+    return attempt;
+  }
+
+  function allLessons() {
+    return SKILL_ORDER.reduce((all, skill) => all.concat(CONTENT[skill].lessons.map(lesson => ({ skill: skill, lesson: lesson }))), []);
+  }
 
   function skillProgress(skillId) {
     const lessons = (CONTENT[skillId] || { lessons: [] }).lessons;
-    const done = lessons.filter(l => lessonDone(l.id)).length;
+    const done = lessons.filter(lesson => lessonDone(lesson.id)).length;
     return { done: done, total: lessons.length };
   }
 
   function sectionMastery(skillId) {
     const lessons = (CONTENT[skillId] || { lessons: [] }).lessons;
     if (!lessons.length) return 0;
-    const mastery = lessons.reduce((sum, lesson) => sum + masteryForStars(lessonStars(lesson.id)), 0);
-    return Math.round(mastery / lessons.length);
+    return Math.round(lessons.reduce((sum, lesson) => sum + (lessonScore(lesson.id) || 0), 0) / lessons.length);
   }
 
   function overallMastery() {
     return Math.round(SKILL_ORDER.reduce((sum, skill) => sum + sectionMastery(skill), 0) / SKILL_ORDER.length);
   }
 
-  function totalLessonsDone() { return Object.keys(state.done).length; }
-  function allLessonsCount() { return SKILL_ORDER.reduce((n, k) => n + CONTENT[k].lessons.length, 0); }
+  function totalLessonsDone() { return allLessons().filter(entry => lessonDone(entry.lesson.id)).length; }
+  function allLessonsCount() { return allLessons().length; }
 
   function readiness() {
-    const lessons = SKILL_ORDER.reduce((all, skill) => all.concat(CONTENT[skill].lessons.map(l => ({ skill: skill, lesson: l }))), []);
-    const qualified = lessons.filter(entry => lessonStars(entry.lesson.id) >= 2).length;
+    const lessons = allLessons();
+    const completed = lessons.filter(entry => lessonDone(entry.lesson.id)).length;
+    const qualified = lessons.filter(entry => (lessonScore(entry.lesson.id) || 0) >= 70).length;
     const placementDone = !!state.placement.completed;
+    const mockDone = state.mocks.attempts.length > 0;
+    const mockUnlocked = placementDone && completed >= 4;
+    const finalUnlocked = placementDone && qualified === lessons.length && mockDone;
     return {
-      placementDone: placementDone,
-      qualified: qualified,
-      total: lessons.length,
-      unlocked: placementDone && qualified === lessons.length,
-      mastery: overallMastery()
+      placementDone: placementDone, completed: completed, qualified: qualified, total: lessons.length,
+      mockDone: mockDone, mockUnlocked: mockUnlocked, mockAttempts: state.mocks.attempts.length,
+      unlocked: finalUnlocked, finalUnlocked: finalUnlocked, mastery: overallMastery()
     };
   }
 
   function recommendedLessons() {
     const baseline = state.placement.scores || {};
-    const entries = SKILL_ORDER.reduce((all, skill) => all.concat(CONTENT[skill].lessons.map(lesson => ({ skill: skill, lesson: lesson }))), []);
     const needFor = skill => {
       const baselineScore = baseline[skill] == null ? 50 : baseline[skill];
-      // Current mastery matters most, while the baseline preserves the initial diagnosis.
       return (100 - sectionMastery(skill)) * 0.65 + (100 - baselineScore) * 0.35;
     };
-    return entries.sort((a, b) => {
+    return allLessons().sort((a, b) => {
       const needDelta = needFor(b.skill) - needFor(a.skill);
       if (needDelta) return needDelta;
-      const starDelta = lessonStars(a.lesson.id) - lessonStars(b.lesson.id);
-      if (starDelta) return starDelta;
+      const scoreDelta = (lessonScore(a.lesson.id) || 0) - (lessonScore(b.lesson.id) || 0);
+      if (scoreDelta) return scoreDelta;
       return SKILL_ORDER.indexOf(a.skill) - SKILL_ORDER.indexOf(b.skill);
     });
   }
@@ -178,18 +198,8 @@ const Store = (() => {
 
   return {
     get state() { return state; },
-    completeLesson,
-    recordPlacement,
-    recordFinalMock,
-    lessonDone,
-    lessonStars,
-    skillProgress,
-    sectionMastery,
-    overallMastery,
-    totalLessonsDone,
-    allLessonsCount,
-    readiness,
-    recommendedLessons,
-    reset
+    recordPracticeResult, recordPlacement, recordMock, recordFinalMock,
+    lessonDone, lessonScore, skillProgress, sectionMastery, overallMastery,
+    totalLessonsDone, allLessonsCount, readiness, recommendedLessons, reset
   };
 })();

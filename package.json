@@ -1,4 +1,10 @@
 {
+  "scripts": {
+    "test": "node tests/validate.js && node tests/smoke.js && node tests/exam.js",
+    "test:validate": "node tests/validate.js",
+    "test:smoke": "node tests/smoke.js",
+    "test:exam": "node tests/exam.js"
+  },
   "dependencies": {
     "jsdom": "^31.3.0"
   }
