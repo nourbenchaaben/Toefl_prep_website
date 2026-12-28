@@ -279,6 +279,40 @@
   .exam-results-actions a { text-align: center; }
 }
 
+/* ---------- Optional AI feedback ---------- */
+.ai-review-note { margin: 0; padding: 10px 12px; border-top: 1px solid #eee; }
+.exam-self-item > h3 { color: #17456b; font-size: 17px; margin-bottom: 7px; }
+.ai-feedback-panel { margin: 14px 0; padding: 14px; border: 1px solid #c7dce9; border-radius: 6px; background: #f7fafc; text-align: left; }
+.ai-feedback-panel > h4 { color: #17456b; font-size: 15px; margin-bottom: 7px; }
+.ai-privacy-note, .ai-feedback-status { color: var(--exam-muted); font-size: 12px; line-height: 1.5; }
+.ai-feedback-button { min-height: 44px; margin: 10px 0 8px; }
+.ai-feedback-button:disabled { opacity: .65; cursor: not-allowed; }
+.ai-feedback-status.error { color: #8b2d28; }
+.ai-feedback-result { margin-top: 16px; padding-top: 14px; border-top: 1px solid #c7dce9; text-align: left; }
+.ai-feedback-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.ai-feedback-head h4 { color: #17456b; font-size: 17px; }
+.ai-overall { flex: 0 0 auto; padding: 5px 9px; border-radius: 4px; background: #e2eff7; color: #17456b; font-size: 18px; font-weight: 700; }
+.ai-unofficial { padding: 9px 10px; border-left: 3px solid #b7791f; background: #fff7e6; color: #655323; font-size: 12px; line-height: 1.5; }
+.ai-feedback-result > p, .ai-feedback-result li { font-size: 13px; line-height: 1.55; }
+.ai-feedback-result h5 { margin: 14px 0 6px; color: #17456b; font-size: 14px; }
+.ai-feedback-result ul { padding-left: 20px; }
+.ai-criteria { display: grid; gap: 8px; margin: 12px 0; }
+.ai-criterion, .ai-correction { padding: 10px 11px; border-left: 3px solid #9eb8ca; background: #fff; }
+.ai-criterion p, .ai-correction p { margin-top: 5px; font-size: 12px; line-height: 1.5; }
+.ai-correction { margin: 8px 0; border-left-color: #b7791f; }
+.ai-accuracy { color: #17456b; font-weight: 700; }
+.ai-feedback-result details, .ai-result-summary { margin: 10px 0; }
+.ai-feedback-result summary, .ai-result-summary > summary { color: var(--exam-blue-dark); font-size: 13px; font-weight: 700; cursor: pointer; }
+.ai-feedback-result details p { white-space: pre-wrap; }
+.ai-result-summary { padding: 11px; border: 1px solid var(--exam-line); border-radius: 6px; }
+.ai-result-summary[open] > summary { margin-bottom: 10px; }
+
+@media (max-width: 760px) {
+  .ai-feedback-panel { padding: 12px; }
+  .ai-feedback-button { width: 100%; }
+  .ai-feedback-head { align-items: flex-start; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .exam-video-frame.speaking { animation: none; }
   #exam-progress-fill { transition: none; }

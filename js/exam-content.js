@@ -151,11 +151,14 @@ const writingReview = id => ({
   ]
 });
 
-const speakingReview = id => ({
+const speakingReview = (id, lessonId) => ({
   id: id,
   type: "speaking-self",
-  title: "Practice self-check — not part of the official test",
-  hint: "Rate your interview answers for clarity, fluency, vocabulary, grammar, and topic development. Listen & Repeat was rated after each sentence."
+  title: "Speaking review — AI option and self-check",
+  lessonId: lessonId || "all",
+  hint: lessonId === "speak-repeat"
+    ? "Request transcription and word-match feedback for any recorded sentence, or use the repetition ratings you already entered."
+    : "Request transcription and assessment for any recorded answer, or use your own rubric ratings. AI feedback is optional and unofficial."
 });
 
 /* ---------- New final-mock reading material ---------- */
@@ -282,7 +285,7 @@ const placementExam = {
   title: "Placement Check",
   subtitle: "Find your starting level",
   description: "A shorter baseline drawn from the existing lesson bank. Your results create a recommended practice order; they are not an official TOEFL score.",
-  disclaimer: "Unofficial placement only. Reading and Listening are auto-scored. Writing and Speaking include your own rubric ratings because this static site does not provide AI scoring.",
+  disclaimer: "Unofficial placement only. Reading and Listening are auto-scored. Writing and Speaking offer optional AI feedback on the untimed review screens when a backend is configured; otherwise your own rubric ratings are used. Responses and recordings are sent only after you explicitly tap an AI feedback button.",
   sections: [
     {
       id: "reading",
@@ -334,7 +337,7 @@ const finalExam = {
   title: "Realistic Final Mock",
   subtitle: "Reading → Listening → Writing → Speaking",
   description: "A test-style simulation with module timers and adaptive second modules. Reading and Listening use a shortened item set with the official base section times; Writing and Speaking include the full task counts.",
-  disclaimer: "This is an unofficial practice simulation, not an ETS test. It does not produce an official 1–6 band score. Writing and Speaking include self-ratings; no responses or recordings are uploaded.",
+  disclaimer: "This is an unofficial practice simulation, not an ETS test. It does not produce an official 1–6 band score. Writing and Speaking use self-ratings unless you explicitly request optional AI feedback on the untimed review screens. Responses and recordings are not uploaded without that explicit action.",
   sections: [
     {
       id: "reading",
@@ -399,7 +402,7 @@ function guidedReview(skillId, lessonId, prefix) {
       }]
     };
   }
-  if (lessonId === "speak-interview") return speakingReview(prefix + "-review");
+  if (skillId === "speaking") return speakingReview(prefix + "-review", lessonId);
   return null;
 }
 
@@ -454,7 +457,7 @@ function buildPracticeExam(skillId, lessonId) {
     title: lesson.title + " — Guided practice",
     subtitle: "TOEFL-format lesson with corrections",
     description: "Read the directions, complete the timed tasks, and review a correction and a TOEFL-specific tip after every response. The timer pauses while you read feedback.",
-    disclaimer: "Guided practice only. Corrections and analysis are rule-based and on-device; Writing and Speaking also use your self-rating. This is not AI scoring or an official ETS result.",
+    disclaimer: "Guided practice only. Objective corrections and performance analysis are rule-based and on-device. Writing and Speaking offer optional AI feedback on the untimed review screen when configured; otherwise self-ratings are used. Nothing is sent without your explicit AI button. AI feedback is not an official ETS result.",
     sections: [{ id: skillId, title: SKILL_META[skillId].name, intro: lesson.intro, modules: modules }]
   };
 }
@@ -466,7 +469,7 @@ function makeMockExam(number) {
     title: "Mock Test " + number,
     subtitle: "Timed practice before the final test",
     description: "A full TOEFL-style mock with directions, module timers, adaptive Reading and Listening, and a correction review at the end. Use it to measure progress before the final test.",
-    disclaimer: "Unofficial mock test. Reading and Listening use a shortened item set with official base section times. Writing and Speaking include self-ratings; this is not an official ETS score.",
+    disclaimer: "Unofficial mock test. Reading and Listening use a shortened item set with official base section times. Writing and Speaking use self-ratings unless you explicitly request optional AI feedback at review. This is not an official ETS score.",
     sections: finalExam.sections,
     activeSkills: SKILL_ORDER.slice()
   });

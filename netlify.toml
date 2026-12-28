@@ -1,0 +1,12 @@
+[build]
+  publish = "."
+  functions = "netlify/functions"
+
+[build.environment]
+  NODE_VERSION = "22"
+
+[[redirects]]
+  from = "/api/ai-feedback"
+  to = "/.netlify/functions/ai-feedback"
+  status = 200
+  force = true

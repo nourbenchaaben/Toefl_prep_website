@@ -81,7 +81,7 @@ function loadScripts(window, scripts) {
     const analysis = doc.querySelector("#analysis-content").textContent;
     ok(analysis.includes("Your current performance") && analysis.includes("+28 points"), "analysis compares the latest full test with baseline");
     ok(analysis.includes("Recent corrections") && analysis.includes("Expected: B"), "saved final corrections appear in dashboard analysis");
-    ok(analysis.includes("not AI essay/speech scoring") && analysis.includes("official ETS"), "analysis limits are stated clearly");
+    ok(analysis.includes("analyzer itself does not upload responses") && analysis.includes("Optional AI review is separate") && analysis.includes("official ETS"), "analysis limits and separate AI consent are stated clearly");
     dom.window.close();
   }
 
