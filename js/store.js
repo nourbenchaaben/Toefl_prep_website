@@ -8,7 +8,7 @@ const Store = (() => {
     return {
       version: 3,
       done: {},
-      placement: { completed: false, completedAt: null, attempts: 0, scores: null, overall: null, level: null, corrections: [] },
+      placement: { completed: false, completedAt: null, attempts: 0, scores: null, overall: null, level: null, corrections: [], aiUsed: false },
       practice: { attempts: [] },
       mocks: { attempts: [] },
       finalMock: { attempts: [] },
@@ -23,7 +23,7 @@ const Store = (() => {
       if (!saved || typeof saved !== "object") return base;
       const merged = Object.assign(base, saved);
       merged.done = saved.done && typeof saved.done === "object" ? saved.done : {};
-      merged.placement = Object.assign({ completed: false, completedAt: null, attempts: 0, scores: null, overall: null, level: null, corrections: [] }, saved.placement || {});
+      merged.placement = Object.assign({ completed: false, completedAt: null, attempts: 0, scores: null, overall: null, level: null, corrections: [], aiUsed: false }, saved.placement || {});
       merged.practice = Object.assign({ attempts: [] }, saved.practice || {});
       merged.mocks = Object.assign({ attempts: [] }, saved.mocks || {});
       merged.finalMock = Object.assign({ attempts: [] }, saved.finalMock || {});
@@ -89,7 +89,7 @@ const Store = (() => {
     const attempt = {
       date: new Date().toISOString(), skillId: skillId, lessonId: lessonId,
       score: score, overall: score, scores: Object.assign({}, result.scores), level: result.level,
-      corrections: corrections
+      corrections: corrections, aiUsed: !!result.aiUsed
     };
     state.practice.attempts.push(attempt);
     if (state.practice.attempts.length > 60) state.practice.attempts = state.practice.attempts.slice(-60);
@@ -101,22 +101,22 @@ const Store = (() => {
     return attempt;
   }
 
-  function recordPlacement(scores, overall, level, corrections) {
+  function recordPlacement(scores, overall, level, corrections, aiUsed) {
     state.placement = {
       completed: true, completedAt: new Date().toISOString(),
       attempts: (state.placement.attempts || 0) + 1,
       scores: Object.assign({}, scores), overall: overall, level: level,
-      corrections: Array.isArray(corrections) ? corrections.slice(0, 30) : []
+      corrections: Array.isArray(corrections) ? corrections.slice(0, 30) : [], aiUsed: !!aiUsed
     };
     save(state);
     return state.placement;
   }
 
-  function recordMock(mode, scores, overall, level, corrections) {
+  function recordMock(mode, scores, overall, level, corrections, aiUsed) {
     const attempt = {
       mode: mode, date: new Date().toISOString(), scores: Object.assign({}, scores),
       overall: overall, level: level,
-      corrections: Array.isArray(corrections) ? corrections.slice(0, 30) : []
+      corrections: Array.isArray(corrections) ? corrections.slice(0, 30) : [], aiUsed: !!aiUsed
     };
     state.mocks.attempts.push(attempt);
     if (state.mocks.attempts.length > 20) state.mocks.attempts = state.mocks.attempts.slice(-20);
@@ -124,10 +124,10 @@ const Store = (() => {
     return attempt;
   }
 
-  function recordFinalMock(scores, overall, level, corrections) {
+  function recordFinalMock(scores, overall, level, corrections, aiUsed) {
     const attempt = {
       date: new Date().toISOString(), scores: Object.assign({}, scores), overall: overall, level: level,
-      corrections: Array.isArray(corrections) ? corrections.slice(0, 30) : []
+      corrections: Array.isArray(corrections) ? corrections.slice(0, 30) : [], aiUsed: !!aiUsed
     };
     // Top-level fields keep older result bookmarks and data readers compatible.
     state.finalMock.completed = true;
@@ -135,6 +135,7 @@ const Store = (() => {
     state.finalMock.scores = Object.assign({}, scores);
     state.finalMock.overall = overall;
     state.finalMock.level = level;
+    state.finalMock.aiUsed = !!aiUsed;
     state.finalMock.attempts.push(attempt);
     if (state.finalMock.attempts.length > 20) state.finalMock.attempts = state.finalMock.attempts.slice(-20);
     save(state);

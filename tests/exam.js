@@ -41,7 +41,7 @@ function seedState(unlocked) {
   };
 }
 
-async function openExam(mode, unlocked, extraQuery) {
+async function openExam(mode, unlocked, extraQuery, options) {
   const virtualConsole = new VirtualConsole(); // jsdom intentionally has no media playback.
   const dom = await JSDOM.fromFile("/home/user/Toefl_prep_website/exam.html", {
     url: "http://localhost:8000/exam.html?mode=" + mode + (extraQuery || ""),
@@ -52,13 +52,53 @@ async function openExam(mode, unlocked, extraQuery) {
     beforeParse(window) {
       window.localStorage.setItem("toefl_trainer_v1", JSON.stringify(seedState(unlocked)));
       window.confirm = () => true;
+      // jsdom has no media pipeline. Explicitly exercise the app's failure fallback.
+      window.HTMLMediaElement.prototype.play = function () { return Promise.reject(new Error("Audio unavailable in jsdom")); };
+      window.HTMLMediaElement.prototype.pause = function () {};
     }
   });
   await sleep(650);
+  if (options && options.mockAI) {
+    dom.window.__aiCalls = { writing: [], speaking: [] };
+    const feedback = () => ({
+      overall: 4,
+      summary: "Mock AI summary",
+      criteria: [{ label: "Task completion", score: 4, feedback: "Mock criterion feedback" }],
+      strengths: ["Mock strength"],
+      corrections: [{ original: "Mock original", suggestion: "Mock suggestion", explanation: "Mock explanation" }],
+      tips: ["Mock improvement tip"],
+      improvedResponse: "Mock improved response"
+    });
+    dom.window.AIFeedback.requestWriting = async input => {
+      dom.window.__aiCalls.writing.push(input);
+      return { ok: true, feedback: feedback() };
+    };
+    dom.window.AIFeedback.requestSpeaking = async input => {
+      dom.window.__aiCalls.speaking.push(input);
+      return {
+        ok: true, transcription: "Mock transcription", feedback: feedback(),
+        repeatAccuracy: input.taskType === "repeat" ? 80 : undefined,
+        delivery: { durationSeconds: 1.2, limit: "This is not a complete acoustic or pronunciation analysis." }
+      };
+    };
+  }
+  if (options && options.mockRecording) {
+    dom.window.AudioKit.startRecording = async () => ({
+      stop: async () => ({
+        url: "blob:mock-recording",
+        blob: new dom.window.Blob(["mock audio"], { type: "audio/webm" }),
+        mimeType: "audio/webm",
+        durationMs: 1200
+      })
+    });
+  }
+  if (options && options.recordingError) {
+    dom.window.AudioKit.startRecording = async () => { throw new Error("denied"); };
+  }
   return dom;
 }
 
-async function playPerfectExam(dom, mode, practice) {
+async function playPerfectExam(dom, mode, practice, options) {
   const w = dom.window;
   const doc = w.document;
   const click = async node => {
@@ -96,6 +136,23 @@ async function playPerfectExam(dom, mode, practice) {
       return { seen: seen, saved: JSON.parse(w.localStorage.getItem("toefl_trainer_v1")), doc: doc };
     }
     seen += " " + doc.querySelector("#exam-stage").textContent.replace(/\s+/g, " ");
+
+    if (options && options.ai) {
+      const available = [...doc.querySelectorAll(".ai-feedback-panel button")].filter(button => !button.disabled && !button.textContent.includes("received"));
+      const buttons = options.partialAI ? available.slice(0, 1) : available;
+      if (buttons.length) {
+        for (const button of buttons) {
+          await click(button);
+          await sleep(10);
+        }
+        seen += " " + doc.querySelector("#exam-stage").textContent.replace(/\s+/g, " ");
+        if (options.partialAI) w.__partialAIBlocked = doc.querySelector("#exam-next").disabled;
+        if (!options.aiFails && !options.partialAI) {
+          await next();
+          continue;
+        }
+      }
+    }
 
     const wordInputs = [...doc.querySelectorAll(".exam-letter-input")];
     if (wordInputs.length) {
@@ -154,8 +211,27 @@ async function playPerfectExam(dom, mode, practice) {
       continue;
     }
 
-    const skip = doc.querySelector(".exam-speaking-actions .exam-secondary:not(.hidden)");
-    if (skip) await click(skip);
+    if (options && options.recordingError) {
+      const record = doc.querySelector(".exam-record-button:not(.hidden)");
+      if (record) {
+        await click(record);
+        await sleep(10);
+        seen += " " + doc.querySelector("#exam-stage").textContent.replace(/\s+/g, " ");
+      }
+    } else if (options && options.mockRecording) {
+      const record = doc.querySelector(".exam-record-button:not(.hidden)");
+      if (record) {
+        await click(record);
+        await sleep(10);
+        const stop = doc.querySelector(".exam-stop-button:not(.hidden)");
+        if (!stop) throw new Error("Stop recording button did not appear");
+        await click(stop);
+        await sleep(10);
+      }
+    } else {
+      const skip = doc.querySelector(".exam-speaking-actions .exam-secondary:not(.hidden)");
+      if (skip) await click(skip);
+    }
     const rateButtons = [...doc.querySelectorAll(".exam-rate-button")];
     if (rateButtons.length) {
       await click(rateButtons[rateButtons.length - 1]); // Perfect repetition.
@@ -310,6 +386,63 @@ async function playPerfectExam(dom, mode, practice) {
     doc.querySelector("#exam-next").dispatchEvent(new w.Event("click", { bubbles: true }));
     await sleep(40);
     ok(doc.querySelector("#exam-section-label").textContent === "Listening", "timeout advances to the next section");
+    dom.window.close();
+  }
+
+  console.log("\n[9] Optional AI feedback and Speaking transcription");
+  for (const mode of ["write-email", "write-discussion"]) {
+    const dom = await openExam("practice", false, "&skill=writing&lesson=" + mode, { mockAI: true });
+    const w = dom.window;
+    const doc = w.document;
+    const result = await playPerfectExam(dom, "practice", { skill: "writing", lesson: mode }, { ai: true });
+    ok(w.__aiCalls.writing.length > 0 && w.__aiCalls.writing.every(call => call.response.length >= 20), mode + " sends explicit Writing requests with learner text");
+    ok(result.seen.includes("Mock AI summary") && result.seen.includes("Mock improvement tip"), mode + " displays AI feedback without hiding local review");
+    const attempts = result.saved.practice.attempts.filter(attempt => attempt.lessonId === mode);
+    ok(attempts && attempts.length && attempts[attempts.length - 1].aiUsed === true && attempts[attempts.length - 1].score === 80, mode + " saves AI usage and uses the mocked 4/5 rating as 80%");
+    dom.window.close();
+  }
+  for (const mode of ["speak-interview", "speak-repeat"]) {
+    const dom = await openExam("practice", false, "&skill=speaking&lesson=" + mode, { mockAI: true, mockRecording: true });
+    const w = dom.window;
+    const doc = w.document;
+    const result = await playPerfectExam(dom, "practice", { skill: "speaking", lesson: mode }, { ai: true, mockRecording: true });
+    const expected = mode === "speak-interview" ? 4 : 7;
+    ok(w.__aiCalls.speaking.length === expected, mode + " requests transcription for " + expected + " recordings (received " + w.__aiCalls.speaking.length + ")");
+    ok(w.__aiCalls.speaking.length > 0 && w.__aiCalls.speaking.every(call => call.recording && call.recording.blob && call.recording.durationMs > 0), mode + " sends recording audio and duration metadata");
+    ok(result.seen.includes("Mock transcription") && result.seen.includes("not a complete acoustic"), mode + " displays transcription and assessment limits");
+    const attempts = result.saved.practice.attempts.filter(attempt => attempt.lessonId === mode);
+    ok(attempts && attempts.length && attempts[attempts.length - 1].aiUsed === true && attempts[attempts.length - 1].score === 80, mode + " saves AI usage and uses the mocked 4/5 rating as 80%");
+    dom.window.close();
+  }
+
+  console.log("\n[10] AI and microphone failures retain local fallbacks");
+  {
+    const dom = await openExam("practice", false, "&skill=writing&lesson=write-email", { mockAI: true });
+    const w = dom.window;
+    w.AIFeedback.requestWriting = async () => { throw new w.AIFeedback.AIError("AI_NOT_CONFIGURED", "AI is not configured for this test"); };
+    const result = await playPerfectExam(dom, "practice", { skill: "writing", lesson: "write-email" }, { ai: true, aiFails: true });
+    const attempt = result.saved.practice.attempts[0];
+    ok(result.seen.includes("AI is not configured for this test") && result.seen.includes("local self-check"), "Writing AI failure explains the error and preserves the local self-check");
+    ok(attempt && attempt.aiUsed === false && attempt.score === 100, "Writing self-rating completes the attempt after AI failure without marking AI usage");
+    dom.window.close();
+  }
+  {
+    const dom = await openExam("practice", false, "&skill=speaking&lesson=speak-interview", { recordingError: true });
+    const result = await playPerfectExam(dom, "practice", { skill: "speaking", lesson: "speak-interview" }, { recordingError: true });
+    const attempt = result.saved.practice.attempts[0];
+    ok(result.seen.includes("Microphone unavailable") && result.seen.includes("answer aloud"), "microphone denial offers the spoken-answer fallback");
+    ok(attempt && attempt.aiUsed === false && attempt.score === 100, "Speaking self-rating completes the attempt without a recording or AI usage");
+    dom.window.close();
+  }
+
+  console.log("\n[11] Mixed AI consent and self-rating fallback");
+  {
+    const dom = await openExam("practice", false, "&skill=writing&lesson=write-email", { mockAI: true });
+    const w = dom.window;
+    const result = await playPerfectExam(dom, "practice", { skill: "writing", lesson: "write-email" }, { ai: true, partialAI: true });
+    const attempt = result.saved.practice.attempts[0];
+    ok(w.__aiCalls.writing.length === 1 && w.__partialAIBlocked === true, "partial Writing AI consent keeps Continue locked until every response has AI or a self-rating");
+    ok(attempt && attempt.aiUsed === true && attempt.score === 90, "mixed Writing feedback averages the AI 4/5 and fallback self-rating 5/5 without dropping either response");
     dom.window.close();
   }
 

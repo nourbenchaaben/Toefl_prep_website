@@ -146,7 +146,7 @@
         box.appendChild(corrections);
       }
     }
-    box.appendChild(el("p", "fine-print", "Optional on-device analysis uses transparent rules and saved answers only. Responses are not uploaded. This is not AI essay/speech scoring, an official ETS grade, or a band prediction."));
+    box.appendChild(el("p", "fine-print", "Optional on-device analysis uses transparent rules and saved results only; the analyzer itself does not upload responses. Optional AI review is separate and requires your explicit tap. Neither source is an official ETS grade or band prediction."));
   }
 
   function renderHeaderNav() {

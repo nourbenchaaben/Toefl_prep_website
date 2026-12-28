@@ -1,6 +1,6 @@
 /* Level test, guided lessons, mocks, and final-test engine.
    A static, local-only player with module timers, two-stage routing, test-style
-   renderers, guided corrections, and transparent productive-task self-ratings. */
+   renderers, guided corrections, productive-task self-ratings, and optional consented AI review. */
 (() => {
   "use strict";
 
@@ -207,7 +207,7 @@
     heading.textContent = !feedback ? "Response saved" : feedback.correct ? "Correct" : "Review this correction";
     const result = document.createElement("p");
     result.className = !feedback ? "" : feedback.correct ? "feedback-correct" : "feedback-incorrect";
-    result.textContent = !feedback ? "Compare your response with the directions and self-check. There is no automatic language score." : feedback.correct ? "Good work. Check the tip, then continue." : "Your answer: " + feedback.given + (feedback.expected ? " · Expected: " + feedback.expected : "");
+    result.textContent = !feedback ? "Compare your response with the directions and self-check. Optional AI review is available later; this local step does not assign a language score." : feedback.correct ? "Good work. Check the tip, then continue." : "Your answer: " + feedback.given + (feedback.expected ? " · Expected: " + feedback.expected : "");
     const tip = document.createElement("p");
     tip.className = "feedback-tip";
     tip.textContent = "TOEFL tip: " + PerformanceAnalyzer.taskTip(exam.lessonId || screen.task.type);
@@ -434,12 +434,12 @@
     const notes = {
       reading: "Unanswered items are scored as incorrect when time expires. Read each question before searching the passage.",
       listening: "Each recording plays only once. Notes on paper are allowed; do not refresh or leave during audio.",
-      writing: "Cover every required point. Any separate self-check is a website addition, not an official test screen or automatic language score.",
-      speaking: "There is no preparation time. Allow microphone access or use the fallback; each prompt plays once."
+      writing: "Cover every required point. The review screen offers optional AI feedback or a self-rating; both are unofficial website additions.",
+      speaking: "There is no preparation time. Allow microphone access or use the fallback; each prompt plays once. Optional AI transcription and assessment are available at review."
     };
     if (notes[currentEntry.section.id]) card.appendChild(el("p", "exam-note", notes[currentEntry.section.id]));
     if (currentEntry.module.variantTasks) card.appendChild(el("p", "exam-route-note", "Your second module has been selected from your Module 1 performance."));
-    if (currentEntry.module.practiceOnly) card.appendChild(el("div", "exam-disclaimer", "This untimed self-check is added by the practice website. It is not part of the official TOEFL test and is not AI scoring."));
+    if (currentEntry.module.practiceOnly) card.appendChild(el("div", "exam-disclaimer", "This untimed review is added by the practice website. It is not part of the official TOEFL test. Optional AI feedback and self-ratings are unofficial; content is sent only when you tap an AI button."));
     stage.appendChild(card);
     setNext(currentEntry.module.seconds ? "Start module" : "Start self-check", false);
     nextBtn.onclick = () => { nextBtn.disabled = true; startModule(currentEntry); };
@@ -461,8 +461,11 @@
       const base = { correct: 0, possible: 0, answered: false, response: null };
       if (["mcq", "sentence", "choose", "build"].includes(screen.kind)) base.possible = 1;
       if (screen.kind === "words") base.possible = (screen.task.html.match(/class=["']exam-word["']/g) || []).length;
-      if (screen.kind === "repeat") base.self = 0;
-      if (screen.kind === "email" || screen.kind === "discussion") { base.response = ""; base.words = 0; }
+      if (screen.kind === "repeat") { base.self = 0; base.taskType = "repeat"; base.prompt = screen.sentence; base.recording = null; }
+      if (screen.kind === "interview") { base.taskType = "interview"; base.prompt = screen.question; base.recording = null; }
+      if (screen.kind === "email" || screen.kind === "discussion") {
+        base.response = ""; base.words = 0; base.taskType = screen.kind; base.prompt = writingPrompt(screen.task);
+      }
       if (screen.kind === "writing-self") base.selfRatings = {};
       if (screen.kind === "speaking-self") base.selfRatings = {};
       record(screen, base);
@@ -839,6 +842,18 @@
 
   function wordCount(value) { return value.trim() ? value.trim().split(/\s+/).length : 0; }
 
+  function writingPrompt(task) {
+    if (task.type === "discussion") {
+      return {
+        course: task.course,
+        professor: task.professor,
+        question: task.question,
+        posts: (task.posts || []).map(post => ({ name: post.name, text: post.text }))
+      };
+    }
+    return { situation: task.situation, bullets: task.bullets || [], to: task.to, subject: task.subject };
+  }
+
   function writingResponse(screen, discussion) {
     const task = screen.task;
     stage.appendChild(el("h1", "exam-title", task.title));
@@ -883,6 +898,7 @@
     response.appendChild(textarea);
     const count = el("div", "exam-word-count", "Word Count: 0");
     response.appendChild(count);
+    response.appendChild(el("p", "exam-instruction ai-review-note", "Optional AI feedback is available on the untimed review screen. Nothing is sent unless you explicitly tap the AI feedback button."));
     textarea.addEventListener("input", () => {
       const words = wordCount(textarea.value);
       count.textContent = "Word Count: " + words + (discussion && words < 100 ? " · aim for at least 100" : discussion ? " ✓" : "");
@@ -897,7 +913,9 @@
       possible: 0,
       answered: !!textarea.value.trim(),
       response: textarea.value,
-      words: wordCount(textarea.value)
+      words: wordCount(textarea.value),
+      taskType: discussion ? "discussion" : "email",
+      prompt: writingPrompt(task)
     });
   }
 
@@ -918,6 +936,7 @@
     let recorder = null;
     let stopTimer = null;
     let lastUrl = null;
+    let recording = null;
     let selfRating = null;
     let answered = false;
     let alive = true;
@@ -933,9 +952,12 @@
     const actions = el("div", "exam-speaking-actions");
     const recordBtn = el("button", "exam-record-button hidden", "🎙 Record response");
     recordBtn.type = "button";
+    const stopBtn = el("button", "exam-secondary exam-stop-button hidden", "Stop recording");
+    stopBtn.type = "button";
     const skipBtn = el("button", "exam-secondary hidden", "Continue without recording");
     skipBtn.type = "button";
     actions.appendChild(recordBtn);
+    actions.appendChild(stopBtn);
     actions.appendChild(skipBtn);
     layout.appendChild(actions);
     const playback = el("div");
@@ -956,6 +978,7 @@
       if (!alive) return;
       answered = true;
       recordBtn.classList.add("hidden");
+      stopBtn.classList.add("hidden");
       skipBtn.classList.add("hidden");
       rating.classList.remove("hidden");
       if (ratingBuilt) return;
@@ -979,10 +1002,16 @@
       if (stopTimer) clearTimeout(stopTimer);
       stopTimer = null;
       try {
-        lastUrl = await activeRecorder.stop();
-        if (!alive) return;
+        const saved = await activeRecorder.stop();
+        if (!alive) {
+          if (saved && saved.url && URL.revokeObjectURL) URL.revokeObjectURL(saved.url);
+          return;
+        }
+        recording = typeof saved === "string" ? { url: saved, blob: null, mimeType: "", durationMs: 0 } : saved;
+        lastUrl = recording.url;
         answered = true;
-        status.textContent = "✓ Response recorded. Play it back or rate your repetition.";
+        stopBtn.classList.add("hidden");
+        status.textContent = "✓ Response recorded. Play it back, request AI feedback at review, or rate your repetition.";
         playback.innerHTML = "";
         const audio = el("audio", "exam-playback");
         audio.controls = true;
@@ -990,7 +1019,11 @@
         playback.appendChild(audio);
         showRating();
       } catch (e) {
-        if (alive) { status.textContent = "Recording could not be saved. Respond aloud and continue with the self-check."; showRating(); }
+        if (alive) {
+          stopBtn.classList.add("hidden");
+          status.textContent = "Recording could not be saved. Respond aloud and continue with the self-check.";
+          showRating();
+        }
       }
     }
 
@@ -1018,18 +1051,27 @@
         recorder = await AudioKit.startRecording(10000, tick => { if (alive) clock.clock.textContent = formatTime(Math.max(0, 10 - tick)); });
         if (!alive) { recorder.stop(); return; }
         status.textContent = "● Recording… repeat the sentence now.";
+        recordBtn.classList.add("hidden");
+        stopBtn.classList.remove("hidden");
+        skipBtn.classList.add("hidden");
         stopTimer = setTimeout(stopRecording, 10200);
       } catch (e) {
         recordBtn.classList.add("hidden");
+        stopBtn.classList.add("hidden");
         skipBtn.classList.add("hidden");
         status.textContent = "🎤 Microphone unavailable — repeat aloud, then rate yourself.";
         showRating();
       }
     });
+    stopBtn.addEventListener("click", stopRecording);
     skipBtn.addEventListener("click", () => { status.textContent = "Respond aloud, then complete the practice self-check."; showRating(); });
     setNext("Continue", true);
     current.validate = () => selfRating !== null;
-    current.collect = () => record(screen, { correct: 0, possible: 0, answered: answered, self: selfRating === null ? 0 : selfRating, sentenceIndex: screen.sentenceIndex });
+    current.collect = () => record(screen, {
+      correct: 0, possible: 0, answered: answered, self: selfRating === null ? 0 : selfRating,
+      sentenceIndex: screen.sentenceIndex, taskType: "repeat", prompt: screen.sentence,
+      recording: recording && recording.blob ? { blob: recording.blob, mimeType: recording.mimeType, durationMs: recording.durationMs } : null
+    });
     current.cleanup = () => {
       alive = false;
       if (stopTimer) clearTimeout(stopTimer);
@@ -1057,6 +1099,7 @@
     let recorder = null;
     let stopTimer = null;
     let lastUrl = null;
+    let recording = null;
     let answered = false;
     let alive = true;
     const layout = el("section", "exam-speaking-layout");
@@ -1070,7 +1113,7 @@
     const actions = el("div", "exam-speaking-actions");
     const recordBtn = el("button", "exam-record-button hidden", "🎙 Record answer");
     recordBtn.type = "button";
-    const stopBtn = el("button", "exam-secondary hidden", "Stop recording");
+    const stopBtn = el("button", "exam-secondary exam-stop-button hidden", "Stop recording");
     stopBtn.type = "button";
     const skipBtn = el("button", "exam-secondary hidden", "Answer aloud / skip recording");
     skipBtn.type = "button";
@@ -1094,10 +1137,15 @@
       if (stopTimer) clearTimeout(stopTimer);
       stopTimer = null;
       try {
-        lastUrl = await activeRecorder.stop();
-        if (!alive) return;
+        const saved = await activeRecorder.stop();
+        if (!alive) {
+          if (saved && saved.url && URL.revokeObjectURL) URL.revokeObjectURL(saved.url);
+          return;
+        }
+        recording = typeof saved === "string" ? { url: saved, blob: null, mimeType: "", durationMs: 0 } : saved;
+        lastUrl = recording.url;
         answered = true;
-        status.textContent = "✓ Answer recorded. Continue when you are ready.";
+        status.textContent = "✓ Answer recorded. Continue, or request transcription and AI feedback at review.";
         recordBtn.classList.add("hidden");
         stopBtn.classList.add("hidden");
         skipBtn.classList.add("hidden");
@@ -1108,7 +1156,12 @@
         playback.appendChild(audio);
         setNext("Continue", false);
       } catch (e) {
-        if (alive) { answered = true; status.textContent = "Recording could not be saved. Continue with your spoken answer."; setNext("Continue", false); }
+        if (alive) {
+          answered = true;
+          stopBtn.classList.add("hidden");
+          status.textContent = "Recording could not be saved. Continue with your spoken answer.";
+          setNext("Continue", false);
+        }
       }
     }
 
@@ -1161,7 +1214,11 @@
     });
     setNext("Continue", true);
     current.validate = () => answered;
-    current.collect = () => record(screen, { correct: 0, possible: 0, answered: answered, questionIndex: screen.questionIndex });
+    current.collect = () => record(screen, {
+      correct: 0, possible: 0, answered: answered, questionIndex: screen.questionIndex,
+      taskType: "interview", prompt: screen.question,
+      recording: recording && recording.blob ? { blob: recording.blob, mimeType: recording.mimeType, durationMs: recording.durationMs } : null
+    });
     current.cleanup = () => {
       alive = false;
       if (stopTimer) clearTimeout(stopTimer);
@@ -1186,56 +1243,196 @@
     return select;
   }
 
+  function renderAIResult(result, kind) {
+    const feedback = result.feedback || {};
+    const card = el("article", "ai-feedback-result");
+    const head = el("div", "ai-feedback-head");
+    head.appendChild(el("h4", "", kind === "writing" ? "AI writing feedback" : "AI Speaking feedback"));
+    if (typeof feedback.overall === "number") head.appendChild(el("span", "ai-overall", feedback.overall + "/5"));
+    card.appendChild(head);
+    card.appendChild(el("p", "ai-unofficial", "AI-assisted and unofficial — not an official ETS score. AI can make mistakes; compare this feedback with the prompt and official rubrics."));
+    if (feedback.summary) card.appendChild(el("p", "", feedback.summary));
+    if (result.transcription) {
+      const transcript = el("details", "ai-transcript");
+      transcript.appendChild(el("summary", "", "Show AI transcription"));
+      transcript.appendChild(el("p", "", result.transcription));
+      card.appendChild(transcript);
+    }
+    if (typeof result.repeatAccuracy === "number") card.appendChild(el("p", "ai-accuracy", "Word-match estimate: " + result.repeatAccuracy + "%. This deterministic comparison supplements the AI rating for Listen and Repeat."));
+    if (result.delivery) card.appendChild(el("p", "fine-print", "Recorded duration: " + result.delivery.durationSeconds + " seconds. " + result.delivery.limit));
+    if (Array.isArray(feedback.criteria) && feedback.criteria.length) {
+      const criteria = el("div", "ai-criteria");
+      feedback.criteria.forEach(criterion => {
+        const row = el("div", "ai-criterion");
+        row.appendChild(el("strong", "", criterion.label + (typeof criterion.score === "number" ? ": " + criterion.score + "/5" : "")));
+        if (criterion.feedback) row.appendChild(el("p", "", criterion.feedback));
+        criteria.appendChild(row);
+      });
+      card.appendChild(criteria);
+    }
+    if (Array.isArray(feedback.strengths) && feedback.strengths.length) {
+      card.appendChild(el("h5", "", "Strengths"));
+      const list = el("ul");
+      feedback.strengths.forEach(item => list.appendChild(el("li", "", item)));
+      card.appendChild(list);
+    }
+    if (Array.isArray(feedback.corrections) && feedback.corrections.length) {
+      card.appendChild(el("h5", "", "Corrections"));
+      feedback.corrections.forEach(correction => {
+        const row = el("div", "ai-correction");
+        if (correction.original) row.appendChild(el("p", "", "Original: " + correction.original));
+        if (correction.suggestion) row.appendChild(el("p", "", "Suggestion: " + correction.suggestion));
+        if (correction.explanation) row.appendChild(el("p", "", correction.explanation));
+        card.appendChild(row);
+      });
+    }
+    if (Array.isArray(feedback.tips) && feedback.tips.length) {
+      card.appendChild(el("h5", "", "What to improve next"));
+      const list = el("ul");
+      feedback.tips.forEach(item => list.appendChild(el("li", "", item)));
+      card.appendChild(list);
+    }
+    if (feedback.improvedResponse) {
+      const rewrite = el("details", "ai-rewrite");
+      rewrite.appendChild(el("summary", "", "Show AI-suggested rewrite"));
+      rewrite.appendChild(el("p", "", feedback.improvedResponse));
+      card.appendChild(rewrite);
+    }
+    card.appendChild(el("p", "fine-print", "When AI feedback is available, its 0–5 rating is used for this unofficial practice estimate. Otherwise, your self-rating is used."));
+    return card;
+  }
+
+  function createAIPanel(config) {
+    const answer = config.answer;
+    const kind = config.kind;
+    const panel = el("section", "ai-feedback-panel");
+    panel.appendChild(el("h4", "", config.label));
+    const hasResponse = kind === "writing" ? !!(answer && answer.response && answer.response.trim()) : !!(answer && answer.recording && answer.recording.blob);
+    const note = kind === "writing"
+      ? "Sends this writing response to the configured AI provider only when you tap. Provider usage may incur costs."
+      : "Sends this recording for transcription and assessment only when you tap. Avoid sensitive information; provider usage may incur costs.";
+    panel.appendChild(el("p", "ai-privacy-note", note));
+    const button = el("button", "exam-secondary ai-feedback-button", kind === "writing" ? "Send response for AI feedback" : "Send recording for transcription & AI feedback");
+    button.type = "button";
+    const status = el("div", "ai-feedback-status", hasResponse ? "Optional. Your local self-check remains available if AI is not configured." : kind === "writing" ? "No written response was saved for this task." : "No recording was saved. Use the local self-check or record the response next time.");
+    button.disabled = !hasResponse;
+    panel.appendChild(button);
+    panel.appendChild(status);
+    if (!hasResponse) return panel;
+    button.addEventListener("click", async () => {
+      if (button.disabled) return;
+      button.disabled = true;
+      button.textContent = kind === "writing" ? "Requesting AI writing feedback…" : "Uploading for transcription & assessment…";
+      status.classList.remove("error");
+      status.textContent = kind === "writing" ? "Sending only this response for AI feedback…" : "Sending only this recording for transcription and assessment…";
+      try {
+        const result = kind === "writing"
+          ? await AIFeedback.requestWriting({ taskType: config.taskType, prompt: answer.prompt, response: answer.response })
+          : await AIFeedback.requestSpeaking({ taskType: config.taskType, prompt: answer.prompt, recording: answer.recording });
+        answer.aiFeedback = result.feedback;
+        answer.aiResult = result;
+        if (config.onSuccess) config.onSuccess(result);
+        button.textContent = "✓ AI feedback received";
+        status.textContent = "Feedback received. Review it critically before using the rating.";
+        panel.appendChild(renderAIResult(result, kind));
+      } catch (error) {
+        button.disabled = false;
+        button.textContent = "Try AI feedback again";
+        status.classList.add("error");
+        status.textContent = (error && error.message ? error.message : "AI feedback failed.") + " Your response and local self-check are still available.";
+      }
+    });
+    return panel;
+  }
+
   function renderWritingSelf(screen) {
     const task = screen.task;
     const ratings = {};
+    const written = Object.values(answers).filter(answer => ["email", "discussion"].includes(answer.kind));
+    const nextLabel = mode === "practice" ? "View lesson results" : "Continue to Speaking";
+    const hasAI = itemId => {
+      const related = written.filter(answer => answer.kind === itemId);
+      return related.length > 0 && related.every(answer => answer.aiFeedback && Number.isFinite(answer.aiFeedback.overall));
+    };
+    const ready = item => (ratings[item.id] !== null && ratings[item.id] !== undefined) || hasAI(item.id);
+    const updateNext = () => setNext(nextLabel, !task.items.every(ready));
     stage.appendChild(el("h1", "exam-title", task.title));
-    stage.appendChild(el("p", "exam-subtitle", "Rate your own responses honestly. This replaces AI scoring only for this unofficial practice estimate."));
+    stage.appendChild(el("p", "exam-subtitle", "Optional AI feedback is available below. If you do not request it or AI is unavailable, your own rubric rating is used. All ratings are unofficial."));
     const card = el("section", "exam-self-card");
     task.items.forEach(item => {
       const box = el("div", "exam-self-item");
-      const label = el("label", "", item.label);
+      box.appendChild(el("h3", "", item.label));
+      box.appendChild(el("p", "", item.hint));
+      const related = written.filter(answer => answer.kind === item.id);
+      if (related.length) {
+        related.forEach((answer, index) => box.appendChild(createAIPanel({
+          answer: answer, kind: "writing", taskType: item.id,
+          label: item.label + " · response " + (index + 1), onSuccess: updateNext
+        })));
+      } else {
+        box.appendChild(createAIPanel({ answer: null, kind: "writing", taskType: item.id, label: item.label }));
+      }
+      const label = el("label", "", "Fallback self-rating (used when AI feedback is unavailable)");
       label.htmlFor = screen.key + "-" + item.id;
       box.appendChild(label);
-      box.appendChild(el("p", "", item.hint));
       const select = ratingSelect(label.htmlFor);
       select.addEventListener("change", () => {
         ratings[item.id] = select.value === "" ? null : Number(select.value);
-        setNext("Continue to Speaking", Object.values(ratings).some(value => value === null || value === undefined) || Object.keys(ratings).length !== task.items.length);
+        updateNext();
       });
       box.appendChild(select);
       box.appendChild(el("div", "exam-rubric-scale", "<span>0</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span>"));
       card.appendChild(box);
     });
     stage.appendChild(card);
-    setNext("Continue to Speaking", true);
-    current.validate = () => task.items.every(item => ratings[item.id] !== null && ratings[item.id] !== undefined);
+    updateNext();
+    current.validate = () => task.items.every(ready);
     current.collect = () => record(screen, { correct: 0, possible: 0, answered: true, selfRatings: Object.assign({}, ratings) });
   }
 
   function renderSpeakingSelf(screen) {
     const task = screen.task;
+    const spoken = Object.values(answers).filter(answer => ["repeat", "interview"].includes(answer.kind));
+    const interview = spoken.filter(answer => answer.kind === "interview");
     let rating = null;
+    const nextLabel = mode === "practice" ? "View lesson results" : "View results";
+    const hasAI = () => interview.length > 0 && interview.every(answer => answer.aiFeedback && Number.isFinite(answer.aiFeedback.overall));
+    const updateNext = () => setNext(nextLabel, interview.length > 0 && rating === null && !hasAI());
     stage.appendChild(el("h1", "exam-title", task.title));
-    stage.appendChild(el("p", "exam-subtitle", task.hint));
+    stage.appendChild(el("p", "exam-subtitle", "Request AI transcription and assessment only for recordings you choose to send. Local self-ratings remain available as a fallback; all AI feedback is unofficial."));
     const card = el("section", "exam-self-card");
-    const box = el("div", "exam-self-item");
-    const label = el("label", "", "Overall interview rating");
-    label.htmlFor = screen.key + "-interview";
-    box.appendChild(label);
-    box.appendChild(el("p", "", "Consider all interview answers together. Listen & Repeat ratings were entered after each sentence."));
-    const select = ratingSelect(label.htmlFor);
-    select.addEventListener("change", () => {
-      rating = select.value === "" ? null : Number(select.value);
-      setNext("View results", rating === null);
+    spoken.forEach((answer, index) => {
+      const box = el("div", "exam-self-item");
+      const number = answer.taskType === "repeat" ? (answer.sentenceIndex || 0) + 1 : (answer.questionIndex || 0) + 1;
+      const label = (answer.taskType === "repeat" ? "Listen and Repeat" : "Interview") + " · response " + (number || index + 1);
+      box.appendChild(createAIPanel({
+        answer: answer, kind: "speaking", taskType: answer.taskType, label: label, onSuccess: updateNext
+      }));
+      card.appendChild(box);
     });
-    box.appendChild(select);
-    box.appendChild(el("div", "exam-rubric-scale", "<span>0</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span>"));
-    card.appendChild(box);
+    if (!spoken.length) card.appendChild(el("p", "exam-note", "No Speaking responses were saved in this attempt."));
+    if (interview.length) {
+      const box = el("div", "exam-self-item");
+      const label = el("label", "", "Fallback overall interview rating (used when AI feedback is unavailable)");
+      label.htmlFor = screen.key + "-interview";
+      box.appendChild(label);
+      box.appendChild(el("p", "", "Consider all interview answers together. Listen & Repeat ratings were entered after each sentence."));
+      const select = ratingSelect(label.htmlFor);
+      select.addEventListener("change", () => {
+        rating = select.value === "" ? null : Number(select.value);
+        updateNext();
+      });
+      box.appendChild(select);
+      box.appendChild(el("div", "exam-rubric-scale", "<span>0</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span>"));
+      card.appendChild(box);
+    }
     stage.appendChild(card);
-    setNext("View results", true);
-    current.validate = () => rating !== null;
-    current.collect = () => record(screen, { correct: 0, possible: 0, answered: true, selfRatings: { interview: rating } });
+    updateNext();
+    current.validate = () => interview.length === 0 || rating !== null || hasAI();
+    current.collect = () => record(screen, {
+      correct: 0, possible: 0, answered: true,
+      selfRatings: interview.length ? { interview: rating } : {}
+    });
   }
 
   /* ---------- scoring + results ---------- */
@@ -1253,6 +1450,13 @@
     return { possible: possible, correct: correct, ratio: possible ? correct / possible : null };
   }
 
+  function productiveAverage(items, selfRating) {
+    const fallback = Number.isFinite(selfRating) ? selfRating : null;
+    if (!items.length) return fallback;
+    const ratings = items.map(item => item.aiFeedback && Number.isFinite(item.aiFeedback.overall) ? item.aiFeedback.overall : fallback).filter(rating => rating !== null);
+    return ratings.length ? ratings.reduce((sum, rating) => sum + rating, 0) / ratings.length : null;
+  }
+
   function computeScores() {
     const results = Object.values(answers);
     const scores = {};
@@ -1268,9 +1472,10 @@
     let writingWeight = 0;
     if (build.ratio !== null) { writingWeighted += build.ratio * 100 * 0.4; writingWeight += 0.4; }
     ["email", "discussion"].forEach(taskId => {
-      const rating = writingSelf && writingSelf.selfRatings ? writingSelf.selfRatings[taskId] : null;
+      const selfRating = writingSelf && writingSelf.selfRatings ? writingSelf.selfRatings[taskId] : null;
+      const rating = productiveAverage(writingResults.filter(result => result.kind === taskId), selfRating);
       if (rating !== null && rating !== undefined) {
-        const weight = taskId === "email" ? 0.3 : 0.3;
+        const weight = 0.3;
         writingWeighted += rating / 5 * 100 * weight;
         writingWeight += weight;
       }
@@ -1283,11 +1488,15 @@
     let speakingWeighted = 0;
     let speakingWeight = 0;
     if (repeats.length) {
-      const repeatAverage = repeats.reduce((sum, result) => sum + (result.self || 0), 0) / repeats.length;
+      const repeatAverage = repeats.reduce((sum, result) => {
+        const aiRating = result.aiFeedback && Number.isFinite(result.aiFeedback.overall) ? result.aiFeedback.overall / 5 * 2 : null;
+        return sum + (aiRating !== null ? aiRating : (result.self || 0));
+      }, 0) / repeats.length;
       speakingWeighted += repeatAverage / 2 * 100 * 0.5;
       speakingWeight += 0.5;
     }
-    const interviewRating = speakingSelf && speakingSelf.selfRatings ? speakingSelf.selfRatings.interview : null;
+    const selfInterviewRating = speakingSelf && speakingSelf.selfRatings ? speakingSelf.selfRatings.interview : null;
+    const interviewRating = productiveAverage(speakingResults.filter(result => result.kind === "interview"), selfInterviewRating);
     if (interviewRating !== null && interviewRating !== undefined) {
       speakingWeighted += interviewRating / 5 * 100 * 0.5;
       speakingWeight += 0.5;
@@ -1297,7 +1506,8 @@
     Object.keys(scores).forEach(skill => { if (!activeSkills.includes(skill)) delete scores[skill]; });
     const gradedSkills = activeSkills.filter(skill => Object.prototype.hasOwnProperty.call(scores, skill));
     const overall = Math.round(gradedSkills.reduce((sum, skill) => sum + scores[skill], 0) / Math.max(1, gradedSkills.length));
-    return { scores: scores, overall: overall, level: levelFor(overall) };
+    const aiUsed = results.some(result => result.aiFeedback && Number.isFinite(result.aiFeedback.overall));
+    return { scores: scores, overall: overall, level: levelFor(overall), aiUsed: aiUsed };
   }
 
   function recommendationsFor(scores) {
@@ -1323,7 +1533,7 @@
     header.appendChild(el("p", "", mode === "placement" ? "Use this baseline to choose your practice order. Retake it later if you want a fresh starting point." : mode === "final" ? "Compare your final result with the level-test baseline and use the corrections below for your next study plan." : "Review the corrections and TOEFL tips, then continue with the recommended practice."));
     const overall = el("div", "exam-overall");
     overall.appendChild(el("b", "", result.overall + "%"));
-    overall.appendChild(el("span", "", result.level + " · unofficial practice level"));
+    overall.appendChild(el("span", "", result.level + " · unofficial practice level" + (result.aiUsed ? " · includes AI-assisted ratings" : "")));
     header.appendChild(overall);
     wrap.appendChild(header);
 
@@ -1373,7 +1583,7 @@
     const tipList = el("ul");
     analysis.tips.forEach(text => tipList.appendChild(el("li", "", text)));
     analysisBox.appendChild(tipList);
-    analysisBox.appendChild(el("p", "exam-disclaimer", "Transparent rules analyze only the answers saved in this browser. This is not AI essay/speech scoring, an official ETS grade, or a band prediction."));
+    analysisBox.appendChild(el("p", "exam-disclaimer", "This analyzer is rule-based and separate from optional AI feedback. Neither source is an official ETS grade or band prediction."));
     wrap.appendChild(analysisBox);
 
     const corrections = result.corrections || [];
@@ -1388,6 +1598,21 @@
         correctionBox.appendChild(item);
       });
       wrap.appendChild(correctionBox);
+    }
+
+    const aiAnswers = stored ? [] : Object.values(answers).filter(answer => answer.aiResult);
+    if (aiAnswers.length) {
+      const aiBox = el("section", "exam-recommendations ai-results-review");
+      aiBox.appendChild(el("h2", "", "AI feedback from this attempt"));
+      aiBox.appendChild(el("p", "fine-print", "Expand a response to review its AI feedback. Full responses, recordings, and AI reviews are kept in memory for this attempt only, not saved to local storage."));
+      aiAnswers.forEach((answer, index) => {
+        const details = el("details", "ai-result-summary");
+        const rating = answer.aiFeedback && Number.isFinite(answer.aiFeedback.overall) ? " · " + answer.aiFeedback.overall + "/5" : "";
+        details.appendChild(el("summary", "", (answer.taskType || answer.kind) + " · response " + (index + 1) + rating));
+        details.appendChild(renderAIResult(answer.aiResult, answer.sectionId === "writing" ? "writing" : "speaking"));
+        aiBox.appendChild(details);
+      });
+      wrap.appendChild(aiBox);
     }
     wrap.appendChild(el("div", "exam-disclaimer", exam.disclaimer + " Percentages are practice indicators, not converted ETS scores."));
 
@@ -1425,10 +1650,10 @@
     if (mode === "practice") result.skillId = exam.skillId;
     if (mode === "placement") {
       result.isBaseline = true;
-      Store.recordPlacement(result.scores, result.overall, result.level, result.corrections);
+      Store.recordPlacement(result.scores, result.overall, result.level, result.corrections, result.aiUsed);
     } else if (mode === "practice") Store.recordPracticeResult(exam.skillId, exam.lessonId, result);
-    else if (mode === "final") Store.recordFinalMock(result.scores, result.overall, result.level, result.corrections);
-    else Store.recordMock(mode, result.scores, result.overall, result.level, result.corrections);
+    else if (mode === "final") Store.recordFinalMock(result.scores, result.overall, result.level, result.corrections, result.aiUsed);
+    else Store.recordMock(mode, result.scores, result.overall, result.level, result.corrections, result.aiUsed);
     renderResults(result, false);
   }
 
