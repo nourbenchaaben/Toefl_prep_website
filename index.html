@@ -3,88 +3,96 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="description" content="Placement, targeted practice, and a realistic final mock for the redesigned TOEFL iBT test.">
+<meta name="description" content="A simple, mobile-friendly TOEFL iBT study flow: level test, guided practice, mock tests, final test, corrections, and performance guidance.">
 <title>TOEFL 2026 Trainer</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;700;800;900&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
-
+<a class="skip-link" href="#main">Skip to study plan</a>
 <header class="topbar">
-  <a class="brand" href="index.html"><span class="owl">🦉</span> TOEFL Trainer</a>
-  <span class="stat fire">🔥 <span id="stat-streak">0</span></span>
-  <span class="stat bolt">⚡ <span id="stat-xp">0</span></span>
-  <span class="stat book">📚 <span id="global-progress">0/12</span></span>
-  <nav class="nav">
-    <a href="index.html" data-page="home" class="on">Home</a>
-    <a href="guide.html" data-page="guide">Test Guide</a>
+  <a class="brand" href="index.html">TOEFL Trainer</a>
+  <span class="progress-summary" id="global-progress">0/12 lessons</span>
+  <nav class="nav" aria-label="Main navigation">
+    <a href="index.html" data-page="home" class="on">Study plan</a>
+    <a href="guide.html" data-page="guide">Test guide</a>
     <a href="resources.html" data-page="resources">Resources</a>
   </nav>
 </header>
 
-<main class="wrap journey-wrap">
-  <div class="hero">
-    <h1>Your path to TOEFL test day 🦉</h1>
-    <p>Find your starting level, practice the skills that need work, then take a realistic final mock.
-       Every lesson covers the redesigned TOEFL iBT format used from January 21, 2026.</p>
-    <div class="goal-card">
-      <div class="goal-head"><span>Daily goal</span><span id="goal-label">0 / 50 XP today</span></div>
-      <div class="goal-bar"><div id="goal-fill"></div></div>
-    </div>
-  </div>
+<main class="wrap dashboard" id="main">
+  <header class="dashboard-hero">
+    <p class="eyebrow">Unofficial preparation for the TOEFL iBT format from January 21, 2026</p>
+    <h1>Prepare in the same format as the test</h1>
+    <p>Start with a timed level test, learn through guided TOEFL-style tasks, take mock tests, and finish with a graded final test. Directions, corrections, and improvement tips are included throughout.</p>
+  </header>
 
-  <section class="journey" id="journey" aria-labelledby="journey-title">
+  <section class="study-journey" aria-labelledby="journey-title">
     <div class="section-heading">
-      <h2 id="journey-title">Your 3-step study plan</h2>
-      <p>Complete the steps in order. Your progress is saved on this device.</p>
+      <h2 id="journey-title">Your study plan</h2>
+      <p>Progress is saved only in this browser. Study-goal locks are explained on each card.</p>
     </div>
-    <div class="journey-grid">
-      <article class="journey-card step-placement" id="placement-card">
+    <div class="journey-grid four-steps">
+      <article class="journey-card" id="placement-card">
         <div class="step-top"><span class="step-number">1</span><span class="step-status" id="placement-status">Start here</span></div>
-        <div class="step-icon">🧭</div>
-        <h3>Placement check</h3>
-        <p>A short baseline using the existing question bank. Get a level for each section and a personal study order.</p>
-        <div class="step-meta" id="placement-meta">About 26 minutes · unofficial</div>
-        <a class="btn-primary journey-action" id="placement-action" href="exam.html?mode=placement">Start placement</a>
+        <h3>Initial level test</h3>
+        <p>Timed questions using the existing resource bank, with directions for every exercise and a baseline for all four skills.</p>
+        <p class="step-meta" id="placement-meta">About 26 minutes · unofficial</p>
+        <a class="btn-primary journey-action" id="placement-action" href="exam.html?mode=placement">Start level test</a>
       </article>
 
-      <article class="journey-card step-practice" id="practice-card">
-        <div class="step-top"><span class="step-number">2</span><span class="step-status" id="practice-status">Build your level</span></div>
-        <div class="step-icon">📈</div>
-        <h3>Targeted practice</h3>
-        <p>Follow the recommended order, replay difficult tasks, and earn at least two stars in every lesson.</p>
-        <div class="mastery-line"><span>Practice mastery</span><b id="mastery-label">0%</b></div>
-        <div class="goal-bar mastery-bar"><div id="mastery-fill"></div></div>
-        <div class="step-meta" id="practice-meta">Placement not completed yet</div>
-        <a class="btn-primary journey-action" id="practice-action" href="#practice-section">Choose a lesson</a>
+      <article class="journey-card" id="practice-card">
+        <div class="step-top"><span class="step-number">2</span><span class="step-status" id="practice-status">Guided lessons</span></div>
+        <h3>Practice and lessons</h3>
+        <p>Use the same test-like player. Each response includes a correction or self-check and a task-specific TOEFL tip.</p>
+        <div class="mastery-line"><span>Lessons completed</span><b id="mastery-label">0/12</b></div>
+        <div class="goal-bar mastery-bar" aria-hidden="true"><div id="mastery-fill"></div></div>
+        <p class="step-meta" id="practice-meta">Choose any lesson or follow the recommendation.</p>
+        <a class="btn-primary journey-action" id="practice-action" href="#practice">Choose a lesson</a>
       </article>
 
-      <article class="journey-card step-final" id="final-card">
-        <div class="step-top"><span class="step-number">3</span><span class="step-status" id="final-status">Locked</span></div>
-        <div class="step-icon">🏁</div>
-        <h3>Realistic final mock</h3>
-        <p>Test-style screens, module timers, adaptive Reading and Listening, and all 12 task types.</p>
-        <div class="step-meta" id="final-requirements">Complete placement + earn 2★ in all 12 lessons</div>
-        <a class="btn-primary journey-action" id="final-action" href="exam.html?mode=final" aria-disabled="true">Final mock locked</a>
+      <article class="journey-card" id="mock-card">
+        <div class="step-top"><span class="step-number">3</span><span class="step-status" id="mock-status">Locked</span></div>
+        <h3>Mock tests</h3>
+        <p>Full four-section, timed practice with adaptive Reading and Listening. Corrections appear after submission.</p>
+        <p class="step-meta" id="mock-requirements">Complete the level test and four lessons to unlock.</p>
+        <div class="button-row">
+          <a class="btn-primary journey-action mock-action" data-mock="mock" href="exam.html?mode=mock" aria-disabled="true">Mock test 1</a>
+          <a class="btn-secondary journey-action mock-action" data-mock="mock2" href="exam.html?mode=mock2" aria-disabled="true">Mock test 2</a>
+        </div>
+      </article>
+
+      <article class="journey-card" id="final-card">
+        <div class="step-top"><span class="step-number">4</span><span class="step-status" id="final-status">Locked</span></div>
+        <h3>Final test</h3>
+        <p>Measure improvement against your baseline and receive a final practice grade, level, corrections, and next steps.</p>
+        <p class="step-meta" id="final-requirements">Level test + one mock + 70% best score in every lesson.</p>
+        <a class="btn-primary journey-action" id="final-action" href="exam.html?mode=final" aria-disabled="true">Final test locked</a>
       </article>
     </div>
   </section>
 
-  <section id="practice-section" aria-labelledby="practice-title">
+  <details class="analysis-panel" id="analysis-panel">
+    <summary>Optional performance analysis</summary>
+    <div id="analysis-content">
+      <p>Complete the level test or a lesson to see your weakest skill, progress from baseline, and personalized practice tips.</p>
+      <p class="fine-print">This optional analyzer uses transparent rules on your device. It does not upload responses and is not AI essay/speech scoring or an official ETS evaluation.</p>
+    </div>
+  </details>
+
+  <section id="practice" aria-labelledby="practice-title">
     <div class="section-heading practice-heading">
-      <h2 id="practice-title">Practice path</h2>
-      <p id="practice-summary">All 12 official task types · replay any lesson to improve your stars</p>
+      <h2 id="practice-title">Guided lessons by skill</h2>
+      <p id="practice-summary">All 12 task types · timed directions · correction after each response · best score saved</p>
     </div>
-    <div id="skills"></div>
+    <div id="skills" class="skill-list"></div>
   </section>
 
-  <p class="foot">Practice materials are original and unofficial; this site is not affiliated with ETS.
-    Progress is saved in your browser · <a href="#" id="reset-link">reset progress</a></p>
+  <footer class="foot">Practice materials are original and unofficial; this site is not affiliated with ETS. Results are practice indicators, not official scores. Progress is saved in your browser · <a href="#" id="reset-link">reset progress</a></footer>
 </main>
 
 <script src="js/content.js"></script>
 <script src="js/store.js"></script>
+<script src="js/analyzer.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

@@ -1,8 +1,6 @@
-# 🦉 TOEFL 2026 Trainer
+# TOEFL 2026 Trainer
 
-A mobile-friendly static practice site for the **redesigned TOEFL iBT (from January 21, 2026)**.
-It combines a Duolingo-style lesson path with a placement check and a test-style final mock.
-All 12 official task types are covered with original, unofficial practice material.
+A mobile-friendly, static preparation site for the **redesigned TOEFL iBT format used from January 21, 2026**. It covers all 12 official task types with original, unofficial practice material and a simple TOEFL-test-like interface.
 
 ## Run locally
 
@@ -11,102 +9,105 @@ python3 -m http.server 8000 --bind 0.0.0.0
 # open http://localhost:8000
 ```
 
-There is no build step and no runtime dependency. Microphone recording requires HTTPS or localhost;
-the site can otherwise be used with its spoken-answer and self-check fallbacks.
+There is no build step and no runtime dependency. Microphone recording requires HTTPS or localhost; spoken-answer and self-check fallbacks remain available when recording or audio playback is unavailable.
 
 ## Study flow
 
-1. **Placement check** — `exam.html?mode=placement`
-   - Reuses the existing lesson question bank with shorter module timers (about 26 minutes maximum).
-   - Samples 11 task types and produces a baseline percentage/level for each section.
-   - Reading and Listening are auto-scored. Writing and Speaking use clearly labeled self-ratings;
-     this static site does not claim to provide AI scoring or an official ETS band.
-   - Results recommend the next three lessons.
+1. **Initial level test** — `exam.html?mode=placement`
+   - Reuses the existing question bank with detailed directions and module timers (about 26 minutes maximum).
+   - Samples 11 task types and produces a baseline percentage/practice level for each section.
+   - Reading and Listening are machine-checked. Writing and Speaking use clearly labeled self-ratings.
+   - Results recommend the next three guided lessons.
 
-2. **Targeted practice** — `index.html#practice-section`
-   - The dashboard orders recommendations using the placement baseline, current section mastery, and stars;
-     mastered sections move down the queue as you improve.
-   - All original 12 lessons remain available for free practice.
-   - XP, streaks, daily goals, and best-star mastery are saved in `localStorage`.
-   - A replay cannot lower a previously earned best star rating. Mastery displays 1★ = 60%, 2★ = 80%,
-     and 3★ = 100%; productive-lesson self-checks also affect the latest earned stars.
+2. **Guided practice and lessons** — `index.html#practice`
+   - All 12 lessons use `exam.html?mode=practice&skill=…&lesson=…`, not the rejected gamified lesson path.
+   - Objective responses receive an immediate correction, expected answer, and task-specific TOEFL tip. The module timer pauses while feedback is open.
+   - Writing and Speaking show a response-saved message and an untimed self-check; the site does not claim automatic essay or speech scoring.
+   - Recommendations use the baseline and current numeric lesson scores. A replay retains the best score while saving the latest attempt and corrections.
+   - Old `lesson.html?skill=…&lesson=…` bookmarks redirect to the same guided player.
 
-3. **Realistic final mock** — `exam.html?mode=final`
-   - Unlocks after placement **and at least 2 stars in every one of the 12 lessons**.
-   - Uses the official section order: Reading → Listening → Writing → Speaking.
-   - Uses the official 90-minute base timing (30 + 29 + 23 + 8), with a shortened Reading/Listening
-     item set and full Writing/Speaking task counts.
-   - Reading and Listening have two modules; Module 1 performance routes Module 2 to a standard or
-     challenge variant. Modules cannot be revisited.
-   - Includes inline word blanks, email and academic-passage layouts, sentence selection, one-play
-     audio, drag-or-tap sentence building, writing word counts, and speaking response timers.
-   - Results compare each section with the placement baseline and save up to 20 attempts.
+3. **Mock tests** — `exam.html?mode=mock` and `exam.html?mode=mock2`
+   - Unlock after the level test and four completed guided lessons.
+   - Use the official section order, module timers, and two-stage adaptive Reading/Listening.
+   - Corrections and performance analysis appear after submission, keeping the timed attempt uninterrupted.
+   - Mock attempts are saved separately from guided lessons and the final.
 
-The final mock is an **unofficial simulation**, not an ETS test and not an official 1–6 band-score
-predictor. Written responses and recordings stay in memory during the attempt; only scores and
-attempt history are persisted. No responses are uploaded.
+4. **Final test** — `exam.html?mode=final`
+   - Unlocks after the level test, at least one mock, and a best score of at least 70% in every lesson. These are website study goals, not official ETS requirements.
+   - Uses Reading → Listening → Writing → Speaking and the 90-minute base timing (30 + 29 + 23 + 8), with shortened Reading/Listening item sets and full Writing/Speaking task counts.
+   - Module 1 performance routes Reading and Listening Module 2 to a standard or challenge variant. Modules cannot be revisited.
+   - Results provide a final unofficial practice grade/level, section comparisons with the baseline, corrections, and improvement recommendations. Up to 20 final attempts are saved.
 
-## Lessons (mirrors the official 2026 format)
+The unlock thresholds are configurable study goals in `js/store.js`; they are not ETS rules.
 
-| Section | Task types covered |
+## Optional performance analysis
+
+The dashboard’s **Optional performance analysis** panel identifies the weakest current skill, full-test change from baseline, recent corrections, a recommended lesson, and actionable strategies. `js/analyzer.js` uses transparent rules on the device. It does not upload data and is **not AI essay/speech scoring, an official ETS grade, or a 1–6 band prediction**.
+
+All results are unofficial practice indicators. Written responses and recordings stay in memory during an attempt; only scores, objective corrections, and attempt history are persisted in `localStorage`. No responses are uploaded.
+
+## Official format covered
+
+| Section | Task types |
 | --- | --- |
-| 📖 Reading | Complete the Words · Read in Daily Life · Read an Academic Passage |
-| 🎧 Listening | Listen & Choose a Response · Listen to a Conversation · Listen to an Announcement · Listen to an Academic Talk |
-| ✍️ Writing | Build a Sentence · Write an Email · Write for an Academic Discussion |
-| 🗣️ Speaking | Listen & Repeat · Take an Interview |
+| Reading | Complete the Words · Read in Daily Life · Read an Academic Passage |
+| Listening | Listen and Choose a Response · Listen to a Conversation · Listen to an Announcement · Listen to an Academic Talk |
+| Writing | Build a Sentence · Write an Email · Write for an Academic Discussion |
+| Speaking | Listen and Repeat · Take an Interview |
 
-Content follows the official ETS task specifications and lesson plans. Official ETS guidance confirms
-that Listening notes are allowed; some third-party videos incorrectly say otherwise.
+Content follows official ETS task specifications and lesson plans. Official ETS guidance confirms that Listening notes are allowed; audio in this trainer plays once. The supplied walkthrough video is a visual reference only, and ETS documentation overrides conflicting third-party rules.
 
-## Features
+## Project structure
 
-- Three-step dashboard with placement status, recommended lesson, mastery bars, and final-mock lock
-- Duolingo-style skill paths, unit banners, lesson nodes, XP, streaks, and daily goals
-- Immediate lesson feedback with explanations and best-star retention
-- Real recorded MP3 listening clips plus browser speech synthesis and transcript fallbacks
-- Speaking practice with `MediaRecorder`, playback, response timers, and rubric self-checks
-- Test-style exam chrome, module countdowns, adaptive routing, and mobile single-column layouts
-- `guide.html` — format, scoring, strategies, and study-flow explanation
-- `resources.html` — official ETS resources, rubrics, and the resource folder
-
-## Structure
-
-```
-index.html             dashboard + 3-step journey + skill paths
-exam.html              placement/final exam shell
-lesson.html            gamified lesson player (all 12 task types)
-guide.html             test format & scoring guide
-resources.html         curated official resources
-css/style.css          Duolingo-inspired dashboard and lesson UI
-css/exam.css           quiet test-style exam UI and mobile layouts
-js/content.js          original lesson data (12 task types)
-js/exam-content.js     placement/final modules, variants, and answer keys
+```text
+index.html             four-step dashboard, lesson scores, and optional analysis
+exam.html              shared level/practice/mock/final exam shell
+lesson.html            backward-compatible redirect to guided practice
+guide.html             format, study-flow, scoring, and strategy guide
+resources.html         official ETS resources, Drive folder, and visual references
+css/style.css          simple responsive dashboard and shared pages
+css/exam.css           test-style player, corrections, and mobile layouts
+js/content.js          original lesson data for all 12 task types
+js/exam-content.js     level/mock/final modules and guided-lesson builder
 js/app.js              dashboard rendering and recommendations
-js/store.js            versioned localStorage progress/results store
-js/lesson.js           lesson engine
-js/exam.js             exam engine, timers, routing, scoring, and results
+js/analyzer.js         optional on-device, rule-based performance analysis
+js/store.js            versioned localStorage scores, attempts, and corrections
+js/exam.js             timers, directions, routing, scoring, feedback, and results
+js/lesson.js           old-bookmark redirect
 js/audio.js            MP3, speech synthesis, and recording helpers
-audio/*.mp3            recorded student/professor clips, including talk-2.mp3
-tests/smoke.js         original lesson/dashboard smoke tests
-tests/exam.js          full placement/final e2e and unlock/adaptivity tests
+audio/*.mp3            recorded listening clips
+tests/validate.js      local links, audio, task schemas, and answer keys
+tests/smoke.js         dashboard, analyzer, and data-migration tests
+tests/exam.js          full level/mock/final and all-12-guided-lesson e2e tests
 ```
 
 ## Tests
 
-With the local server running on port 8000:
-
 ```bash
 npm ci
+npm test
+```
+
+Or run the suites separately:
+
+```bash
 node tests/smoke.js
 node tests/exam.js
 ```
 
-The exam suite plays both exams end-to-end with perfect answers, verifies challenge-module routing,
-checks the unlock rule and best-star retention, and validates saved results.
+The validator checks local links, audio paths, task schemas, and answer keys. The smoke suite covers the dashboard, analyzer, and legacy-data migration. The exam suite plays the level test, a mock, the adaptive final, and every guided lesson end-to-end. It also verifies separate attempt storage, score-based unlocks, best-score retention, correction display, timer pausing, timeout collection, and challenge-module routing.
+
+## Publish for phone use
+
+The site can be hosted as static files on GitHub Pages, Netlify, or another HTTPS static host. For GitHub Pages, publish the repository root from the desired branch under **Settings → Pages → Build and deployment → Deploy from a branch**. The project URL is:
+
+`https://nourbenchaaben.github.io/Toefl_prep_website/`
+
+No deployment is performed by the test command. Use HTTPS for microphone recording on a phone, and verify audio playback, recording permissions, and the mobile layout on the target device after publishing.
 
 ## Sources
 
-- ETS Updated TOEFL iBT Test Overview (2026) and official lesson-plan PDFs
-- ETS Teacher FAQ for multistage adaptive testing and Listening note-taking rules
-- The user's resource Drive folder (practice tests, audio, rubrics)
+- ETS Updated TOEFL iBT Test Overview and official Reading/Listening/Writing/Speaking lesson plans and rubrics
+- ETS Teacher FAQ and official Listening guidance for adaptive modules and note-taking
+- The supplied Google Drive resource folder
 - The user-provided walkthrough video/screenshots for visual and task-flow inspiration

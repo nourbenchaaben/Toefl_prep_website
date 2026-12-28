@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="description" content="Unofficial TOEFL placement check and realistic final mock with test-style timing and screens.">
+<meta name="description" content="Unofficial TOEFL level test, guided lessons, mock tests, and final test with directions, timers, corrections, and performance tips.">
 <title>Exam · TOEFL Trainer</title>
 <link rel="stylesheet" href="css/style.css">
 <link rel="stylesheet" href="css/exam.css">
@@ -13,7 +13,7 @@
 <header class="exam-top hidden" id="exam-top">
   <div class="exam-top-left">
     <button class="exam-exit" id="exam-quit" type="button" aria-label="Exit exam">✕</button>
-    <span class="exam-mode-badge" id="exam-mode-badge">Placement</span>
+    <span class="exam-mode-badge" id="exam-mode-badge">Level test</span>
   </div>
   <div class="exam-top-center">
     <strong id="exam-section-label">Reading</strong>
@@ -33,11 +33,12 @@
   <button class="exam-next" id="exam-next" type="button">Continue</button>
 </footer>
 <div class="exam-sr-only" id="exam-announcer" aria-live="polite"></div>
-<noscript><p class="exam-noscript">JavaScript is required to run the placement check and final mock.</p></noscript>
+<noscript><p class="exam-noscript">JavaScript is required to run the level test, guided lessons, mocks, and final test.</p></noscript>
 
 <script src="js/content.js"></script>
-<script src="js/exam-content.js"></script>
 <script src="js/store.js"></script>
+<script src="js/analyzer.js"></script>
+<script src="js/exam-content.js"></script>
 <script src="js/audio.js"></script>
 <script src="js/exam.js"></script>
 </body>

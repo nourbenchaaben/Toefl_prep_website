@@ -16,28 +16,35 @@ const lessonIds = [
   "speak-repeat", "speak-interview"
 ];
 
+function skillForLesson(id) {
+  if (id.startsWith("read-")) return "reading";
+  if (id.startsWith("listen-")) return "listening";
+  if (id.startsWith("build-") || id.startsWith("write-")) return "writing";
+  return "speaking";
+}
+
 function seedState(unlocked) {
   const done = {};
-  if (unlocked) lessonIds.forEach(id => { done[id] = { stars: 2, attempts: 1, skill: "reading" }; });
+  if (unlocked) lessonIds.forEach(id => { done[id] = { stars: 2, bestScore: 80, lastScore: 80, attempts: 1, skill: skillForLesson(id) }; });
+  const baseline = { reading: 50, listening: 50, writing: 50, speaking: 50 };
   return {
-    version: 2,
-    xp: 0,
-    streak: { count: 0, last: null },
-    daily: { date: null, xp: 0 },
+    version: 3,
     done: done,
-    dailyGoal: 50,
     placement: unlocked ? {
       completed: true, completedAt: "2026-12-26T00:00:00.000Z", attempts: 1,
-      scores: { reading: 50, listening: 50, writing: 50, speaking: 50 }, overall: 50, level: "Developing"
+      scores: baseline, overall: 50, level: "Developing"
     } : { completed: false, completedAt: null, attempts: 0, scores: null, overall: null, level: null },
-    finalMock: { attempts: [] }
+    practice: { attempts: [] },
+    mocks: { attempts: unlocked ? [{ mode: "mock", date: "2026-12-26T01:00:00.000Z", scores: baseline, overall: 50, level: "Developing", corrections: [] }] : [] },
+    finalMock: { attempts: [] },
+    corrections: []
   };
 }
 
-async function openExam(mode, unlocked) {
+async function openExam(mode, unlocked, extraQuery) {
   const virtualConsole = new VirtualConsole(); // jsdom intentionally has no media playback.
   const dom = await JSDOM.fromFile("/home/user/Toefl_prep_website/exam.html", {
-    url: "http://localhost:8000/exam.html?mode=" + mode,
+    url: "http://localhost:8000/exam.html?mode=" + mode + (extraQuery || ""),
     resources: "usable",
     runScripts: "dangerously",
     pretendToBeVisual: true,
@@ -51,7 +58,7 @@ async function openExam(mode, unlocked) {
   return dom;
 }
 
-async function playPerfectExam(dom, mode) {
+async function playPerfectExam(dom, mode, practice) {
   const w = dom.window;
   const doc = w.document;
   const click = async node => {
@@ -63,10 +70,13 @@ async function playPerfectExam(dom, mode) {
     const button = doc.querySelector("#exam-next");
     if (!button || button.disabled) throw new Error("Continue disabled: " + doc.querySelector("#exam-stage").textContent.replace(/\s+/g, " ").slice(0, 180));
     await click(button);
+    const feedbackContinue = doc.querySelector(".practice-feedback .primary-button");
+    if (feedbackContinue) await click(feedbackContinue);
   };
 
+  const exam = mode === "practice" ? w.buildPracticeExam(practice.skill, practice.lesson) : w.EXAM_CONTENT[mode];
   const tasks = [];
-  w.EXAM_CONTENT[mode].sections.forEach(section => section.modules.forEach(module => {
+  exam.sections.forEach(section => section.modules.forEach(module => {
     tasks.push(...module.tasks);
     if (module.variantTasks) Object.values(module.variantTasks).forEach(variant => tasks.push(...variant));
   }));
@@ -165,28 +175,35 @@ async function playPerfectExam(dom, mode) {
 }
 
 (async () => {
-  console.log("\n[1] Store readiness and best-star retention");
+  console.log("\n[1] Store readiness, separate attempts, and best-score retention");
   {
     const dom = new JSDOM("<body></body>", { url: "http://localhost:8000/", runScripts: "outside-only" });
     const w = dom.window;
     w.eval(fs.readFileSync("js/content.js", "utf8") + "\n;window.__data = { CONTENT, SKILL_ORDER };");
     w.eval(fs.readFileSync("js/store.js", "utf8") + "\n;window.__store = Store;");
     const store = w.__store;
-    ok(!store.readiness().unlocked, "final starts locked");
-    store.recordPlacement({ reading: 50, listening: 50, writing: 50, speaking: 50 }, 50, "Developing");
-    lessonIds.forEach(id => store.completeLesson("reading", id, 10, 1));
-    ok(store.readiness().unlocked, "placement + 2 stars in all 12 lessons unlocks final");
-    ok(store.overallMastery() === 80, "2 stars in every lesson displays 80% mastery");
-    store.completeLesson("reading", "read-words", 10, 5);
-    ok(store.lessonStars("read-words") === 2 && store.state.done["read-words"].lastStars === 1, "worse replay keeps best stars but records latest attempt");
-    store.completeLesson("writing", "write-email", 10, 0, 0);
-    ok(store.state.done["write-email"].lastStars === 1, "a poor productive self-check lowers the latest earned stars");
-    store.completeLesson("writing", "write-email", 10, 0, 1);
-    ok(store.lessonStars("write-email") === 3, "a strong productive self-check can improve best mastery");
+    const scores = { reading: 50, listening: 50, writing: 50, speaking: 50 };
+    const recordLesson = (id, score) => {
+      const skill = skillForLesson(id);
+      store.recordPracticeResult(skill, id, { scores: { [skill]: score }, overall: score, level: "Intermediate", corrections: [] });
+    };
+    ok(!store.readiness().finalUnlocked, "final starts locked");
+    store.recordPlacement(scores, 50, "Developing");
+    lessonIds.slice(0, 4).forEach(id => recordLesson(id, 80));
+    ok(store.readiness().mockUnlocked && !store.readiness().finalUnlocked, "placement + four lessons unlocks mocks but not final");
+    lessonIds.slice(4).forEach(id => recordLesson(id, 80));
+    ok(!store.readiness().finalUnlocked, "all lesson goals alone do not unlock final without a mock");
+    store.recordMock("mock", scores, 50, "Developing", []);
+    ok(store.readiness().finalUnlocked, "placement + lesson goals + mock unlocks final");
+    recordLesson("read-words", 40);
+    ok(store.lessonScore("read-words") === 80 && store.state.done["read-words"].lastScore === 40, "worse replay keeps best score and records latest score");
+    ok(store.state.practice.attempts.length === 13 && store.state.mocks.attempts.length === 1, "practice and mock attempts are stored separately");
+    store.recordFinalMock(scores, 50, "Developing", []);
+    ok(store.state.finalMock.attempts.length === 1 && store.state.finalMock.completed, "final attempt saves new and legacy-readable fields");
     store.reset();
     store.recordPlacement({ reading: 80, listening: 20, writing: 70, speaking: 60 }, 58, "Developing");
     ok(store.recommendedLessons()[0].skill === "listening", "weakest baseline section is recommended first");
-    ["listen-choose", "listen-conversation", "listen-announcement", "listen-talk"].forEach(id => store.completeLesson("listening", id, 10, 0));
+    ["listen-choose", "listen-conversation", "listen-announcement", "listen-talk"].forEach(id => recordLesson(id, 100));
     ok(store.recommendedLessons()[0].skill !== "listening", "mastered section moves down the recommendation queue");
     dom.window.close();
   }
@@ -207,7 +224,8 @@ async function playPerfectExam(dom, mode) {
     const result = await playPerfectExam(dom, "placement");
     ok(result.doc.querySelectorAll(".exam-score-card").length === 4, "four placement section scores shown");
     ok(result.saved.placement.completed && result.saved.placement.overall === 100, "perfect placement saves 100% baseline");
-    ok(result.doc.querySelectorAll(".exam-recommendations li").length === 3, "three recommended lessons shown");
+    ok(result.saved.placement.corrections.length > 0, "placement corrections are saved for later result views");
+    ok(result.doc.querySelectorAll(".exam-recommendations ol li").length === 3, "three recommended lessons shown");
     dom.window.close();
   }
 
@@ -227,7 +245,58 @@ async function playPerfectExam(dom, mode) {
     dom.window.close();
   }
 
-  console.log("\n[5] Module timer expires and collects the attempt");
+  console.log("\n[5] Full mock test is separate from the final");
+  {
+    const dom = await openExam("mock", true);
+    const welcome = dom.window.document.querySelector("#exam-stage").textContent;
+    ok(welcome.includes("Mock Test 1") && welcome.includes("90 min"), "mock welcome shows its identity and timing");
+    const result = await playPerfectExam(dom, "mock");
+    ok(result.saved.mocks.attempts.length === 2 && result.saved.mocks.attempts[1].overall === 100, "mock attempt saves its own score");
+    ok(result.saved.finalMock.attempts.length === 0, "mock does not save as a final attempt");
+    ok(result.doc.querySelectorAll(".correction-item").length > 0, "mock results include correction review");
+    dom.window.close();
+  }
+
+  console.log("\n[6] Every guided lesson plays in the test-format player");
+  for (const id of lessonIds) {
+    const skill = skillForLesson(id);
+    const dom = await openExam("practice", false, `&skill=${skill}&lesson=${id}`);
+    const result = await playPerfectExam(dom, "practice", { skill: skill, lesson: id });
+    const attempt = result.saved.practice.attempts[0];
+    ok(attempt && attempt.lessonId === id && attempt.score === 100, `${id} completes with a saved 100% practice indicator`);
+    ok(result.doc.querySelectorAll(".exam-score-card").length === 1, `${id} grades only its own skill`);
+    dom.window.close();
+  }
+
+  console.log("\n[7] Guided correction shows the answer and pauses the timer");
+  {
+    const dom = await openExam("practice", false, "&skill=reading&lesson=read-daily");
+    const w = dom.window;
+    const doc = w.document;
+    const click = async node => { node.dispatchEvent(new w.Event("click", { bubbles: true })); await sleep(30); };
+    await click(doc.querySelector("#exam-start"));
+    ok(doc.querySelector(".exam-task-directions") && doc.querySelector(".exam-task-directions").textContent.includes("Read the passage"), "task-specific directions appear before the timed module starts");
+    await click(doc.querySelector("#exam-next"));
+    const radios = [...doc.querySelectorAll(".exam-option input")];
+    const lesson = w.CONTENT.reading.lessons.find(item => item.id === "read-daily");
+    const correct = lesson.texts[0].questions[0].answer;
+    const wrong = (correct + 1) % radios.length;
+    radios[wrong].checked = true;
+    radios[wrong].dispatchEvent(new w.Event("change", { bubbles: true }));
+    await sleep(20);
+    await click(doc.querySelector("#exam-next"));
+    const feedback = doc.querySelector(".practice-feedback");
+    ok(feedback && feedback.textContent.includes("Expected:"), "incorrect guided answer shows the expected correction");
+    ok(doc.querySelector("#exam-time-label").textContent.includes("Paused"), "correction pauses the module timer");
+    const pausedAt = doc.querySelector("#exam-timer").textContent;
+    await sleep(1100);
+    ok(doc.querySelector("#exam-timer").textContent === pausedAt, "countdown does not advance while correction is open");
+    await click(feedback.querySelector(".primary-button"));
+    ok(!doc.querySelector(".practice-feedback") && doc.querySelectorAll(".exam-option input").length > 0, "continue dismisses feedback and advances once");
+    dom.window.close();
+  }
+
+  console.log("\n[8] Module timer expires and collects the attempt");
   {
     const dom = await openExam("placement", false);
     const w = dom.window;
