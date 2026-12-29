@@ -40,10 +40,11 @@ function event(payload, method) {
 async function body(result) { return JSON.parse(result.body); }
 
 (async () => {
-  const keys = ["AI_API_KEY", "AI_API_BASE", "AI_MODEL", "AI_TRANSCRIPTION_MODEL", "AI_ALLOWED_ORIGIN", "AI_JSON_MODE"];
+  const keys = ["AI_API_KEY", "AI_API_BASE", "AI_MODEL", "AI_TRANSCRIPTION_MODEL", "AI_TRANSCRIPTION_MODE", "AI_ALLOWED_ORIGIN", "AI_JSON_MODE"];
   const saved = Object.fromEntries(keys.map(key => [key, process.env[key]]));
   const originalFetch = global.fetch;
   try {
+    delete process.env.AI_TRANSCRIPTION_MODE;
     console.log("\n[1] AI endpoint configuration and validation");
     delete process.env.AI_API_KEY;
     let result = await handler(event({ action: "writing", taskType: "email", prompt: {}, response: "A sufficiently long writing response" }));
@@ -106,6 +107,41 @@ async function body(result) { return JSON.parse(result.body); }
     }));
     ok(result.statusCode === 200 && (await body(result)).feedback.overall === 3.5 && !(await body(result)).repeatAccuracy, "Interview assessment does not invent a repeat word-match score");
 
+    console.log("\n[3b] Gemini chat-audio transcription");
+    process.env.AI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/openai/";
+    process.env.AI_TRANSCRIPTION_MODEL = "gemini-test-audio";
+    delete process.env.AI_TRANSCRIPTION_MODE;
+    const geminiCalls = [];
+    global.fetch = async (url, options) => {
+      geminiCalls.push({ url: url, options: options });
+      const request = JSON.parse(options.body);
+      if (Array.isArray(request.messages[0].content)) {
+        return providerJSON({ choices: [{ message: { content: [{ type: "text", text: "Welcome " }, { type: "text", text: "to orientation" }] } }] });
+      }
+      return chatPayload(feedback(4));
+    };
+    const geminiSpeaking = {
+      action: "speaking", taskType: "repeat", prompt: "Welcome to orientation.",
+      audioBase64: Buffer.from("gemini audio").toString("base64"), mimeType: "audio/webm;codecs=opus", durationMs: 8000
+    };
+    result = await handler(event(geminiSpeaking));
+    const geminiBody = await body(result);
+    ok(result.statusCode === 200 && geminiBody.transcription === "Welcome to orientation", "Gemini chat-audio returns a transcript from text content parts");
+    ok(geminiCalls.length === 2 && geminiCalls.every(call => call.url === "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"), "Google base URLs automatically use chat completions for transcription and assessment");
+    const geminiRequest = JSON.parse(geminiCalls[0].options.body);
+    const audioPart = geminiRequest.messages[0].content.find(part => part.type === "input_audio");
+    ok(geminiRequest.model === "gemini-test-audio" && audioPart && audioPart.input_audio.data === Buffer.from("gemini audio").toString("base64") && audioPart.input_audio.format === "webm", "Gemini receives base64 WebM audio with its format label and configured model");
+    ok(!geminiRequest.response_format && geminiCalls[0].options.headers.Authorization === "Bearer unit-test-key", "Gemini transcription requests plain text without exposing credentials to the browser");
+
+    process.env.AI_TRANSCRIPTION_MODEL = "gpt-transcrib";
+    let rejectedCalls = 0;
+    global.fetch = async () => { rejectedCalls++; return chatPayload(feedback()); };
+    result = await handler(event(geminiSpeaking));
+    ok(result.statusCode === 500 && (await body(result)).code === "AI_CONFIGURATION_ERROR" && rejectedCalls === 0, "OpenAI model names are rejected before sending audio to Google");
+    process.env.AI_API_BASE = "https://ai.example.test/v1";
+    process.env.AI_TRANSCRIPTION_MODEL = "test-transcription-model";
+    delete process.env.AI_TRANSCRIPTION_MODE;
+
     console.log("\n[4] Provider failures remain controlled");
     global.fetch = async () => chatPayload("not valid json");
     result = await handler(event(writing));
@@ -113,6 +149,13 @@ async function body(result) { return JSON.parse(result.body); }
     ok(_private.wordAccuracy("One two three", "One two three") === 100 && _private.wordAccuracy("One two three", "One three") < 100, "word matching handles exact and partial transcripts");
     const normalized = _private.normalizeFeedback({ overall: 3, criteria: [null], corrections: [null] });
     ok(normalized.overall === 3 && normalized.criteria.length === 0 && normalized.corrections.length === 0, "null provider fields cannot crash normalization");
+    global.fetch = async () => ({ ok: false, status: 429, json: async () => { throw new Error("non-JSON error page"); } });
+    result = await handler(event({
+      action: "speaking", taskType: "repeat", prompt: "Welcome.",
+      audioBase64: Buffer.from("mock audio").toString("base64"), mimeType: "audio/webm", durationMs: 1000
+    }));
+    const failureBody = await body(result);
+    ok(result.statusCode === 502 && failureBody.code === "AI_PROVIDER_ERROR" && failureBody.error.includes("429"), "unreadable provider errors include a safe HTTP status");
 
     console.log("\n[5] Static browser AI client");
     const dom = new JSDOM("<body></body>", { url: "https://school.example.test/", runScripts: "outside-only" });
