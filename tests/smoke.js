@@ -16,7 +16,7 @@ const lessonIds = [
   "speak-repeat", "speak-interview"
 ];
 
-async function openDashboard(saved) {
+async function openDashboard(saved, checkpoint) {
   const virtualConsole = new VirtualConsole();
   const dom = await JSDOM.fromFile("/home/user/Toefl_prep_website/index.html", {
     url: "http://localhost:8000/index.html",
@@ -26,6 +26,7 @@ async function openDashboard(saved) {
     virtualConsole,
     beforeParse(window) {
       if (saved) window.localStorage.setItem("toefl_trainer_v1", JSON.stringify(saved));
+      if (checkpoint) window.localStorage.setItem(checkpoint.key, checkpoint.raw);
       window.confirm = () => true;
       window.HTMLElement.prototype.scrollIntoView = () => {};
     }
@@ -52,6 +53,7 @@ function loadScripts(window, scripts) {
     ok(doc.querySelector(".mock-action").getAttribute("aria-disabled") === "true" && doc.querySelector("#final-action").getAttribute("aria-disabled") === "true", "mock and final begin locked with explained requirements");
     ok(!doc.body.textContent.includes("XP") && !doc.body.textContent.includes("streak") && !doc.body.textContent.includes("🦉"), "rejected gamified dashboard content is absent");
     ok(doc.querySelector("#analysis-panel") !== null, "optional performance analysis is available");
+    ok(doc.querySelector("#resume-panel").classList.contains("hidden"), "fresh dashboard has no saved-attempt checkpoint");
     dom.window.close();
   }
 
@@ -151,6 +153,79 @@ function loadScripts(window, scripts) {
     const lessonPage = fs.readFileSync("lesson.html", "utf8");
     ok(redirect.includes("mode=practice") && redirect.includes("location.replace"), "legacy lesson URLs redirect to guided exam mode");
     ok(!lessonPage.includes("js/app.js") && lessonPage.includes("js/lesson.js"), "old gamified lesson dashboard is no longer loaded");
+  }
+
+  console.log("\n[7] Dashboard resumes or discards a saved attempt");
+  {
+    const id = "practice:writing:write-email";
+    const key = "toefl_attempt_checkpoint_v1:" + encodeURIComponent(id);
+    const raw = JSON.stringify({
+      version: 1, id: id, mode: "practice", skillId: "writing", lessonId: "write-email",
+      title: "Write an Email", modeTitle: "Guided lesson", savedAt: "2026-12-26T03:00:00.000Z",
+      view: "screen", moduleIndex: 0, screenIndex: 0, remaining: 300, answerCount: 1,
+      answers: { draft: { kind: "email", response: "Saved draft" } }
+    });
+    const dom = await openDashboard(null, { key: key, raw: raw });
+    const doc = dom.window.document;
+    ok(!doc.querySelector("#resume-panel").classList.contains("hidden") && doc.querySelector("#resume-title").textContent.includes("Write an Email"), "dashboard displays the latest saved attempt");
+    ok(doc.querySelector("#resume-action").href.includes("resume=1") && doc.querySelector("#resume-action").href.includes("lesson=write-email"), "dashboard Resume links to the exact saved lesson");
+    doc.querySelector("#resume-discard").dispatchEvent(new dom.window.Event("click", { bubbles: true }));
+    await sleep(30);
+    ok(doc.querySelector("#resume-panel").classList.contains("hidden") && dom.window.localStorage.getItem(key) === null, "dashboard Discard removes only the saved checkpoint");
+    dom.window.close();
+  }
+
+  console.log("\n[8] Netlify badge moves bottom-left and clears the sticky exam controls");
+  {
+    const dom = new JSDOM("<!doctype html><html><head></head><body class='exam-body'><footer class='exam-footer' id='exam-footer'><span class='exam-progress-label'>Question 1</span><button class='exam-next' id='exam-next'>Continue</button></footer><iframe id='nl-badge-frame' style='position:fixed;left:auto;right:0;bottom:0;width:212px;height:64px;z-index:2147483647'></iframe></body></html>", {
+      url: "https://toeflprepproject.netlify.app/exam.html",
+      pretendToBeVisual: true
+    });
+    const doc = dom.window.document;
+    const style = doc.createElement("style");
+    style.textContent = fs.readFileSync("css/style.css", "utf8") + "\n" + fs.readFileSync("css/exam.css", "utf8");
+    doc.head.appendChild(style);
+    const frame = doc.querySelector("#nl-badge-frame");
+    const frameStyle = dom.window.getComputedStyle(frame);
+    const footerStyle = dom.window.getComputedStyle(doc.querySelector("#exam-footer"));
+    const clearance = parseFloat(frameStyle.bottom);
+    const footerHeight = parseFloat(footerStyle.minHeight);
+    const viewportHeight = 600;
+    ok(frame.style.bottom === "0px" && clearance === 82, "exam styles override the badge's inline bottom offset");
+    ok(frameStyle.left === "12px" && frameStyle.right === "auto", "badge moves to the bottom-left instead of covering Continue on the right");
+    ok(viewportHeight - clearance <= viewportHeight - footerHeight, "badge and sticky Continue footer occupy disjoint vertical space");
+    ok(frameStyle.display !== "none" && frameStyle.pointerEvents !== "none", "Netlify attribution remains visible and clickable");
+    dom.window.close();
+  }
+
+  console.log("\n[9] Dashboard keeps Complete the Words corrections compact and inline");
+  {
+    const correction = {
+      taskId: "read-words", title: "Fill in the missing letters in the paragraph", correct: false,
+      given: "onies, ible, tar, wers, ick, ally, gy, ered, ate, and",
+      expected: "onies, ible, tar, wers, ach, ally, gy, ered, ate, and",
+      wordErrors: [{ prefix: "stom", given: "ick", expected: "ach" }]
+    };
+    const scores = { reading: 50, listening: 50, writing: 50, speaking: 50 };
+    const dom = await openDashboard({
+      version: 3,
+      done: {},
+      placement: { completed: true, completedAt: "2026-12-26T00:00:00.000Z", attempts: 1, scores: scores, overall: 50, level: "Developing", corrections: [] },
+      practice: { attempts: [{ date: "2026-12-26T04:00:00.000Z", skillId: "reading", lessonId: "read-words", score: 90, overall: 90, scores: { reading: 90 }, level: "Advanced", corrections: [correction], aiUsed: false }] },
+      mocks: { attempts: [] }, finalMock: { attempts: [] }, corrections: [correction]
+    });
+    const doc = dom.window.document;
+    const details = doc.querySelector("#analysis-panel");
+    details.open = true;
+    details.dispatchEvent(new dom.window.Event("toggle"));
+    await sleep(30);
+    const item = doc.querySelector(".recent-corrections .correction-item");
+    const review = item ? item.querySelector(".exam-results-word-correction") : null;
+    const given = review ? review.querySelector(".exam-word-given") : null;
+    ok(review && given && given.textContent === "ick" && review.querySelector(".exam-word-expected").textContent === "ach", "dashboard shows only the actual inline word mistake");
+    ok(item && !item.textContent.includes("Your answer:") && !item.textContent.includes("Expected:"), "dashboard does not repeat the saved full answer arrays");
+    ok(given && dom.window.getComputedStyle(given).color === "rgb(179, 38, 30)", "dashboard loads the shared red correction styling");
+    dom.window.close();
   }
 
   console.log("\n" + (failures ? failures + " FAILURES" : "ALL SMOKE TESTS PASSED"));

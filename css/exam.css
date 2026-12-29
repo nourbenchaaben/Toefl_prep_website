@@ -41,6 +41,13 @@
   display: flex; align-items: center; justify-content: space-between; gap: 16px;
   background: rgba(255,255,255,.97); border-top: 1px solid var(--exam-line);
 }
+/* Move Netlify's public attribution away from Continue at the bottom-right.
+   Keep it visible and clickable at the bottom-left, above the 66px sticky footer. */
+body.exam-body #nl-badge-frame {
+  left: 12px !important;
+  right: auto !important;
+  bottom: 82px !important;
+}
 .exam-progress-label { color: var(--exam-muted); font-size: 13px; }
 .exam-next {
   border: 1px solid var(--exam-blue-dark); border-radius: 4px; background: var(--exam-blue); color: #fff;
@@ -111,6 +118,8 @@
   border: 1px solid #c7c7c7; border-radius: 2px; background: #eee; color: #222; font-size: 15px;
 }
 .exam-letter-input:focus { outline: 2px solid #7bb7df; background: #fff; }
+.exam-word-review { display: inline-block; vertical-align: middle; line-height: 1.45; }
+.exam-word-review.is-correct { color: inherit; }
 
 /* ---------- email reading ---------- */
 .exam-mailcard { border: 5px solid #c7c7c7; background: #fff; padding: 0; max-width: 520px; margin: 0 auto; }

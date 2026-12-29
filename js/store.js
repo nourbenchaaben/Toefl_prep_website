@@ -195,7 +195,11 @@ const Store = (() => {
     });
   }
 
-  function reset() { state = defaults(); save(state); }
+  function reset() {
+    if (typeof AttemptStore !== "undefined") AttemptStore.clear();
+    state = defaults();
+    save(state);
+  }
 
   return {
     get state() { return state; },

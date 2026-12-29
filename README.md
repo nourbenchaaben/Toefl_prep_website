@@ -82,9 +82,17 @@ AI review is **unofficial, AI-assisted feedback**, not an official ETS score, ba
 
 Avoid passwords, health details, addresses, and other sensitive information in responses and recordings. Only content you explicitly approve is uploaded; the analyzer itself never uploads data. Provider retention and privacy terms apply after upload, and transcription/chat usage may incur costs.
 
-Full responses, recordings, and detailed AI reviews remain in memory for the current attempt and are not written to `localStorage`. Scores, objective corrections, attempt history, and an `aiUsed` boolean are persisted. Reloading or leaving the attempt removes the in-memory response/audio/review data.
+During an active attempt, full responses, recordings, and detailed AI reviews remain in memory. If you explicitly choose **Save and exit**, they are serialized into a local checkpoint in `localStorage`; recordings become local data URLs and are restored as Blobs on resume. Scores, objective corrections, attempt history, and an `aiUsed` boolean are persisted separately. Nothing is uploaded by the checkpoint itself.
 
 Set provider usage/spending limits and monitor usage. `AI_ALLOWED_ORIGIN` and request-size limits reduce casual abuse but are not a substitute for quotas, monitoring, accounts, or durable rate limiting; this lightweight endpoint does not include those account controls.
+
+## Save, exit, and resume
+
+Use the **✕ Save and exit** button during an attempt. The confirmation explains exactly what will be stored locally. After confirmation, the site saves completed answers, unfinished Writing/review drafts, recordings, AI reviews, adaptive routes, corrections, and the remaining module time in this browser. **The timer pauses while you are away.** The currently open objective/Speaking question restarts; an open correction and Writing/review screens restore their saved state.
+
+The dashboard shows the latest checkpoint with **Resume** and **Discard** actions. The exam welcome screen also offers Resume. Starting a new attempt asks before replacing its existing checkpoint. Finishing an attempt removes its checkpoint; Reset progress clears all checkpoints. If browser storage is full or a recording cannot be read, the site keeps you in the attempt and shows an error instead of redirecting and silently losing work.
+
+This checkpoint is created by the explicit Save and exit action. Closing or reloading the browser tab is not a guaranteed save; use Save and exit first. Local checkpoints can contain sensitive practice content and audio, so use Discard or Reset on a shared device.
 
 ## Backend configuration
 
@@ -142,6 +150,7 @@ js/exam-content.js         level/mock/final modules and guided-lesson builder
 js/app.js                  dashboard rendering and recommendations
 js/analyzer.js             optional on-device, rule-based performance analysis
 js/store.js                versioned localStorage scores, attempts, and corrections
+js/attempts.js             explicit local save/resume checkpoints, including recordings
 js/exam.js                 timers, routing, scoring, consent, feedback, and results
 js/ai.js                   same-origin browser AI client; no provider credential
 js/audio.js                MP3, speech synthesis, and recording helpers
@@ -164,12 +173,13 @@ Or run the suites separately:
 ```bash
 npm run test:validate
 npm run test:smoke
+npm run test:attempts
 npm run test:ai
 npm run test:audio
 npm run test:exam
 ```
 
-The validator checks local links, audio paths, task schemas, and answer keys. The smoke suite covers the dashboard, analyzer, and legacy-data migration. The AI suite runs Writing checks before Speaking checks and uses mocked provider responses for validation, normalization, transcription, word matching, browser payloads, error fallbacks, and the local server. The audio suite uses browser mocks. The exam suite plays the level test, a mock, the adaptive final, and every guided lesson end-to-end, including no-AI fallbacks and explicitly requested AI review.
+The validator checks local links, audio paths, task schemas, and answer keys. The smoke suite covers the dashboard, resume/discard card, analyzer, and legacy-data migration. The checkpoint suite covers local recording serialization/restoration, latest-attempt selection, deletion, corrupted data, and quota errors; exam tests also cover Writing drafts, objective answers, corrections, timers, and Speaking recording round trips. The AI suite runs Writing checks before Speaking checks and uses mocked provider responses for validation, normalization, transcription, word matching, browser payloads, error fallbacks, and the local server. The audio suite uses browser mocks. The exam suite plays the level test, a mock, the adaptive final, and every guided lesson end-to-end, including no-AI fallbacks and explicitly requested AI review.
 
 These tests require no AI credential and make no live provider calls. They do not verify real provider behavior, deployment, microphone hardware, or audible speech on a physical device. No deployment is performed by the test command.
 

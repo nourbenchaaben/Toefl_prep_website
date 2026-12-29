@@ -21,6 +21,7 @@
 
   if (!exam) { location.href = "index.html"; return; }
   const activeSkills = exam.activeSkills || exam.sections.map(section => section.id);
+  const attemptId = AttemptStore.identity(mode, exam.skillId, exam.lessonId);
 
   const modules = [];
   exam.sections.forEach((section, sectionIndex) => {
@@ -42,6 +43,8 @@
   let finished = false;
   let practiceCorrections = [];
   let feedbackActive = false;
+  let viewState = "welcome";
+  let resumeDraft = null;
 
   function el(tag, className, html) {
     const node = document.createElement(tag);
@@ -92,8 +95,13 @@
     moduleDeadline = 0;
   }
 
+  function syncRemaining() {
+    if (moduleDeadline) remaining = Math.max(0, Math.ceil((moduleDeadline - Date.now()) / 1000));
+    return remaining;
+  }
+
   function moduleTick() {
-    remaining = Math.max(0, Math.ceil((moduleDeadline - Date.now()) / 1000));
+    syncRemaining();
     updateTimer();
     if (remaining <= 0) {
       stopModuleTimer();
@@ -166,6 +174,7 @@
     if (!answer || !answer.possible) return null;
     let expected = "";
     let given = "No answer";
+    let wordErrors = null;
     if (screen.kind === "sentence") {
       const question = screen.question;
       const sentences = screen.task.passage.paragraphs.reduce((all, paragraph) => all.concat(paragraph), []);
@@ -183,20 +192,30 @@
     } else if (screen.kind === "words") {
       const passage = document.createElement("div");
       passage.innerHTML = screen.task.html;
-      expected = Array.from(passage.querySelectorAll(".exam-word")).map(word => word.dataset.answer).join(", ");
-      given = Array.isArray(answer.response) ? answer.response.join(", ") : "No answer";
+      const responses = Array.isArray(answer.response) ? answer.response : [];
+      const reviews = Array.from(passage.querySelectorAll(".exam-word")).map((word, index) => ({
+        prefix: word.textContent,
+        expected: word.dataset.answer || "",
+        given: String(responses[index] === undefined || responses[index] === null ? "" : responses[index]).trim()
+      }));
+      expected = reviews.map(review => review.expected).join(", ");
+      given = responses.length ? responses.join(", ") : "No answer";
+      wordErrors = reviews.filter(review => review.given.toLowerCase() !== review.expected.toLowerCase());
     }
-    return {
+    const correction = {
       taskId: exam.lessonId || officialTaskKey(screen.task),
       title: screen.task.title,
       correct: answer.correct === answer.possible,
       expected: expected,
       given: given
     };
+    if (wordErrors) correction.wordErrors = wordErrors;
+    return correction;
   }
 
   function showPracticeFeedback(screen) {
     const feedback = correctionFor(screen);
+    const wordsReviewed = screen.kind === "words" && reviewWordsInParagraph(screen);
     feedbackActive = true;
     pauseModuleTimer();
     nextBtn.disabled = true;
@@ -207,7 +226,13 @@
     heading.textContent = !feedback ? "Response saved" : feedback.correct ? "Correct" : "Review this correction";
     const result = document.createElement("p");
     result.className = !feedback ? "" : feedback.correct ? "feedback-correct" : "feedback-incorrect";
-    result.textContent = !feedback ? "Compare your response with the directions and self-check. Optional AI review is available later; this local step does not assign a language score." : feedback.correct ? "Good work. Check the tip, then continue." : "Your answer: " + feedback.given + (feedback.expected ? " · Expected: " + feedback.expected : "");
+    result.textContent = !feedback
+      ? "Compare your response with the directions and self-check. Optional AI review is available later; this local step does not assign a language score."
+      : feedback.correct
+        ? "Good work. Check the tip, then continue."
+        : wordsReviewed
+          ? "Review the red endings in the paragraph. Your answer is struck through; the corrected ending follows the arrow."
+          : "Your answer: " + feedback.given + (feedback.expected ? " · Expected: " + feedback.expected : "");
     const tip = document.createElement("p");
     tip.className = "feedback-tip";
     tip.textContent = "TOEFL tip: " + PerformanceAnalyzer.taskTip(exam.lessonId || screen.task.type);
@@ -334,7 +359,8 @@
     if (entry.module.variantTasks) {
       const index = modules.indexOf(entry);
       const previous = index > 0 ? modules[index - 1] : null;
-      const route = previous && previous.section.id === entry.section.id && entryScore(previous) >= 0.60 ? "challenge" : "standard";
+      const computedRoute = previous && previous.section.id === entry.section.id && entryScore(previous) >= 0.60 ? "challenge" : "standard";
+      const route = ["standard", "challenge"].includes(entry.route) ? entry.route : computedRoute;
       entry.route = route;
       tasks = tasks.concat(entry.module.variantTasks[route] || []);
     }
@@ -357,6 +383,7 @@
   }
 
   function showScreen() {
+    viewState = "screen";
     cleanupCurrent();
     const screen = currentEntry.screens[screenIndex];
     prepareScreen(screen);
@@ -383,6 +410,14 @@
       case "speaking-self": renderSpeakingSelf(screen); break;
       default: setNext("Continue", false);
     }
+    if (resumeDraft && resumeDraft.key === screen.key && ["email", "discussion"].includes(screen.kind)) {
+      const textarea = stage.querySelector(".exam-write-box");
+      if (textarea) {
+        textarea.value = resumeDraft.response || "";
+        textarea.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    }
+    resumeDraft = null;
   }
 
   function taskDirections(task) {
@@ -402,6 +437,8 @@
   }
 
   function showDirection() {
+    viewState = "directions";
+    resumeDraft = null;
     cleanupCurrent();
     stopModuleTimer();
     current = null;
@@ -445,12 +482,26 @@
     nextBtn.onclick = () => { nextBtn.disabled = true; startModule(currentEntry); };
   }
 
-  function startModule(entry) {
+  function startModule(entry, resume) {
     currentEntry = entry;
     prepareEntry(entry);
-    screenIndex = 0;
+    screenIndex = resume && Number.isInteger(resume.screenIndex) ? Math.max(0, Math.min(entry.screens.length - 1, resume.screenIndex)) : 0;
     showChrome();
-    startModuleTimer();
+    if (resume) {
+      stopModuleTimer();
+      if (!entry.module.seconds) {
+        remaining = 0;
+        timeLabel.textContent = "Practice only";
+        timerEl.textContent = "Untimed";
+        timerEl.classList.remove("low");
+      } else {
+        const savedRemaining = Number(resume.remaining);
+        remaining = Math.max(1, Math.min(entry.module.seconds, Number.isFinite(savedRemaining) ? Math.ceil(savedRemaining) : entry.module.seconds));
+        timeLabel.textContent = "Time remaining · resumed";
+        updateTimer();
+        armModuleTimer();
+      }
+    } else startModuleTimer();
     showScreen();
   }
 
@@ -473,6 +524,8 @@
   }
 
   function finishModule(timedOut) {
+    viewState = "moduleComplete";
+    feedbackActive = false;
     collectCurrent();
     if (timedOut) collectUnansweredScreens();
     cleanupCurrent();
@@ -658,6 +711,43 @@
       answered: selected !== null,
       response: selected
     });
+  }
+
+  function reviewWordsInParagraph(screen) {
+    const answer = answers[screen.key];
+    const passage = stage.querySelector(".exam-words-passage");
+    if (!answer || !Array.isArray(answer.response) || !passage) return false;
+    const words = Array.from(passage.querySelectorAll(".exam-word"));
+    if (!words.length || words.length !== answer.response.length) return false;
+    words.forEach((word, index) => {
+      const expected = word.dataset.answer || "";
+      const given = String(answer.response[index] === undefined || answer.response[index] === null ? "" : answer.response[index]).trim();
+      const isCorrect = given.toLowerCase() === expected.toLowerCase();
+      const input = word.querySelector(".exam-letter-input");
+      // Keep the collector's referenced input synchronized during a resumed review.
+      if (input) {
+        input.value = given;
+        input.remove();
+      }
+      word.classList.add("exam-word-reviewed");
+      const review = el("span", "exam-word-review " + (isCorrect ? "is-correct" : "is-incorrect"));
+      if (isCorrect) {
+        review.textContent = expected;
+      } else {
+        const visual = el("span", "exam-word-visual");
+        visual.setAttribute("aria-hidden", "true");
+        visual.append(
+          el("span", "exam-word-given", given || "blank"),
+          el("span", "exam-word-arrow", " → "),
+          el("span", "exam-word-expected", expected)
+        );
+        review.appendChild(visual);
+        review.appendChild(el("span", "exam-sr-only", " Your answer: " + (given || "blank") + ". Correct ending: " + expected + "."));
+        review.title = "Your answer: " + (given || "blank") + " · Correct ending: " + expected;
+      }
+      word.appendChild(review);
+    });
+    return true;
   }
 
   function renderWords(screen) {
@@ -1315,10 +1405,16 @@
     const button = el("button", "exam-secondary ai-feedback-button", kind === "writing" ? "Send response for AI feedback" : "Send recording for transcription & AI feedback");
     button.type = "button";
     const status = el("div", "ai-feedback-status", hasResponse ? "Optional. Your local self-check remains available if AI is not configured." : kind === "writing" ? "No written response was saved for this task." : "No recording was saved. Use the local self-check or record the response next time.");
-    button.disabled = !hasResponse;
+    const hasExisting = !!(answer && answer.aiResult && answer.aiFeedback);
+    button.disabled = !hasResponse || hasExisting;
     panel.appendChild(button);
     panel.appendChild(status);
-    if (!hasResponse) return panel;
+    if (hasExisting) {
+      button.textContent = "✓ AI feedback received";
+      status.textContent = "Restored from this device's saved attempt. This feedback was not sent again.";
+      panel.appendChild(renderAIResult(answer.aiResult, kind));
+    }
+    if (!hasResponse || hasExisting) return panel;
     button.addEventListener("click", async () => {
       if (button.disabled) return;
       button.disabled = true;
@@ -1347,7 +1443,8 @@
 
   function renderWritingSelf(screen) {
     const task = screen.task;
-    const ratings = {};
+    const saved = answers[screen.key];
+    const ratings = Object.assign({}, saved && saved.selfRatings ? saved.selfRatings : {});
     const written = Object.values(answers).filter(answer => ["email", "discussion"].includes(answer.kind));
     const nextLabel = mode === "practice" ? "View lesson results" : "Continue to Speaking";
     const hasAI = itemId => {
@@ -1376,6 +1473,7 @@
       label.htmlFor = screen.key + "-" + item.id;
       box.appendChild(label);
       const select = ratingSelect(label.htmlFor);
+      if (ratings[item.id] !== null && ratings[item.id] !== undefined) select.value = String(ratings[item.id]);
       select.addEventListener("change", () => {
         ratings[item.id] = select.value === "" ? null : Number(select.value);
         updateNext();
@@ -1394,7 +1492,8 @@
     const task = screen.task;
     const spoken = Object.values(answers).filter(answer => ["repeat", "interview"].includes(answer.kind));
     const interview = spoken.filter(answer => answer.kind === "interview");
-    let rating = null;
+    const saved = answers[screen.key];
+    let rating = saved && saved.selfRatings && Number.isFinite(saved.selfRatings.interview) ? saved.selfRatings.interview : null;
     const nextLabel = mode === "practice" ? "View lesson results" : "View results";
     const hasAI = () => interview.length > 0 && interview.every(answer => answer.aiFeedback && Number.isFinite(answer.aiFeedback.overall));
     const updateNext = () => setNext(nextLabel, interview.length > 0 && rating === null && !hasAI());
@@ -1418,6 +1517,7 @@
       box.appendChild(label);
       box.appendChild(el("p", "", "Consider all interview answers together. Listen & Repeat ratings were entered after each sentence."));
       const select = ratingSelect(label.htmlFor);
+      if (rating !== null) select.value = String(rating);
       select.addEventListener("change", () => {
         rating = select.value === "" ? null : Number(select.value);
         updateNext();
@@ -1593,7 +1693,23 @@
       corrections.slice(0, 12).forEach(correction => {
         const item = el("article", "correction-item");
         item.appendChild(el("h3", "", (correction.correct ? "✓ " : "↻ ") + correction.title));
-        if (!correction.correct) item.appendChild(el("p", "", "Your answer: " + correction.given + (correction.expected ? " · Expected: " + correction.expected : "")));
+        if (!correction.correct && Array.isArray(correction.wordErrors) && correction.wordErrors.length) {
+          const reviewLine = el("p", "exam-results-word-corrections");
+          correction.wordErrors.forEach((error, index) => {
+            if (index) reviewLine.appendChild(document.createTextNode("; "));
+            const review = el("span", "exam-results-word-correction");
+            review.appendChild(document.createTextNode(error.prefix));
+            review.appendChild(el("span", "exam-word-given", error.given || "blank"));
+            review.appendChild(el("span", "exam-word-arrow", " → "));
+            review.appendChild(el("span", "exam-word-expected", error.expected));
+            review.title = "Your answer: " + error.prefix + (error.given || "blank") + " · Correct word: " + error.prefix + error.expected;
+            reviewLine.appendChild(review);
+          });
+          item.appendChild(reviewLine);
+          item.appendChild(el("p", "fine-print", "Only the corrected endings are shown in red; your answer is struck through."));
+        } else if (!correction.correct) {
+          item.appendChild(el("p", "", "Your answer: " + correction.given + (correction.expected ? " · Expected: " + correction.expected : "")));
+        }
         item.appendChild(el("p", "feedback-tip", "TOEFL tip: " + PerformanceAnalyzer.taskTip(correction.taskId)));
         correctionBox.appendChild(item);
       });
@@ -1604,7 +1720,7 @@
     if (aiAnswers.length) {
       const aiBox = el("section", "exam-recommendations ai-results-review");
       aiBox.appendChild(el("h2", "", "AI feedback from this attempt"));
-      aiBox.appendChild(el("p", "fine-print", "Expand a response to review its AI feedback. Full responses, recordings, and AI reviews are kept in memory for this attempt only, not saved to local storage."));
+      aiBox.appendChild(el("p", "fine-print", "Expand a response to review its AI feedback. Responses, recordings, and AI reviews stay in memory during the attempt. If you choose Save and exit, they are stored only in this browser until you finish, discard, replace, or reset the checkpoint."));
       aiAnswers.forEach((answer, index) => {
         const details = el("details", "ai-result-summary");
         const rating = answer.aiFeedback && Number.isFinite(answer.aiFeedback.overall) ? " · " + answer.aiFeedback.overall + "/5" : "";
@@ -1641,6 +1757,8 @@
 
   function finishExam() {
     if (finished) return;
+    viewState = "results";
+    resumeDraft = null;
     finished = true;
     collectCurrent();
     cleanupCurrent();
@@ -1654,6 +1772,7 @@
     } else if (mode === "practice") Store.recordPracticeResult(exam.skillId, exam.lessonId, result);
     else if (mode === "final") Store.recordFinalMock(result.scores, result.overall, result.level, result.corrections, result.aiUsed);
     else Store.recordMock(mode, result.scores, result.overall, result.level, result.corrections, result.aiUsed);
+    AttemptStore.remove(attemptId);
     renderResults(result, false);
   }
 
@@ -1728,6 +1847,10 @@
 
   function showWelcome() {
     started = false;
+    finished = false;
+    feedbackActive = false;
+    resumeDraft = null;
+    viewState = "welcome";
     hideChrome();
     stopModuleTimer();
     cleanupCurrent();
@@ -1739,6 +1862,7 @@
       renderResults(Store.state.placement, true);
       return;
     }
+    const saved = AttemptStore.get(attemptId);
     const tasks = allTasks().filter(task => !["writing-self", "speaking-self"].includes(task.type));
     const taskTypes = new Set(tasks.map(officialTaskKey));
     const seconds = exam.sections.reduce((sum, section) => sum + section.modules.reduce((moduleSum, module) => moduleSum + (module.seconds || 0), 0), 0);
@@ -1757,13 +1881,27 @@
     });
     card.appendChild(facts);
     card.appendChild(el("div", "exam-disclaimer", exam.disclaimer));
+    if (saved) {
+      const note = el("p", "exam-note");
+      note.textContent = "Saved on this device: " + (saved.answerCount || 0) + " completed answers" +
+        (saved.savedAt ? " · " + new Date(saved.savedAt).toLocaleString() : "") +
+        ". The timer is paused until you resume. Starting new replaces this checkpoint.";
+      card.appendChild(note);
+    }
     const actions = el("div", "exam-welcome-actions");
     const startLabel = ({ placement: "Begin level test", practice: "Begin guided lesson", mock: "Begin mock test 1", mock2: "Begin mock test 2", final: "Begin final test" })[mode];
-    const start = el("button", "exam-next", startLabel);
+    const start = el("button", "exam-next", saved ? "Start new attempt" : startLabel);
     start.type = "button";
     start.id = "exam-start";
     start.addEventListener("click", startExam);
     actions.appendChild(start);
+    if (saved) {
+      const resume = el("button", "exam-secondary", "Resume saved attempt");
+      resume.type = "button";
+      resume.id = "exam-resume";
+      resume.addEventListener("click", resumeExam);
+      actions.insertBefore(resume, start);
+    }
     if (mode === "placement" && Store.state.placement.completed) {
       const view = el("a", "exam-secondary", "View latest results");
       view.href = "exam.html?mode=placement&view=results";
@@ -1776,13 +1914,17 @@
     wrap.appendChild(card);
     stage.appendChild(wrap);
     document.title = exam.title + " · TOEFL Trainer";
+    if (saved && params.get("resume") === "1") resumeExam();
   }
 
   function startExam() {
     if (started) return;
+    if (AttemptStore.get(attemptId) && !confirm("Start a new attempt and replace the saved checkpoint for this exam? Your saved answers in that checkpoint will be removed.")) return;
+    AttemptStore.remove(attemptId);
     answers = {};
     practiceCorrections = [];
     feedbackActive = false;
+    resumeDraft = null;
     modules.forEach(entry => { entry.screens = null; entry.route = null; });
     moduleIndex = 0;
     screenIndex = 0;
@@ -1791,13 +1933,115 @@
     showDirection();
   }
 
-  $("#exam-quit").addEventListener("click", () => {
-    if (!started || confirm("Exit this attempt? Answers from this attempt will be lost.")) {
-      stopModuleTimer();
+  function buildCheckpoint() {
+    if (!currentEntry) throw new Error("CHECKPOINT_INVALID");
+    let draft = null;
+    if (viewState === "screen" && current) {
+      if (feedbackActive) collectCurrent();
+      else {
+        try { current.collect(); } catch (e) { console.error("Could not collect the current draft", e); }
+      }
+    }
+    const savedAnswers = Object.assign({}, answers);
+    if (viewState === "screen" && current && !feedbackActive) {
+      const key = current.screen.key;
+      const kind = current.screen.kind;
+      const restorable = ["email", "discussion", "writing-self", "speaking-self"].includes(kind);
+      if (["email", "discussion"].includes(kind) && answers[key]) {
+        draft = { key: key, response: answers[key].response || "" };
+      }
+      // Most renderers intentionally restart the open question. Writing and
+      // review screens restore their saved draft/ratings instead.
+      if (!restorable) delete savedAnswers[key];
+    }
+    let savedRemaining = remaining;
+    if (viewState === "directions") savedRemaining = currentEntry.module.seconds || 0;
+    if (viewState === "moduleComplete") savedRemaining = 0;
+    const routes = {};
+    modules.forEach(entry => { if (entry.route) routes[entry.module.id] = entry.route; });
+    return {
+      id: attemptId,
+      mode: mode,
+      skillId: exam.skillId || "",
+      lessonId: exam.lessonId || "",
+      title: exam.title,
+      modeTitle: modeLabel(),
+      view: viewState,
+      moduleIndex: moduleIndex,
+      screenIndex: screenIndex,
+      remaining: Math.max(0, Math.ceil(savedRemaining || 0)),
+      resumeFeedback: viewState === "screen" && feedbackActive,
+      draft: draft,
+      routes: routes,
+      answers: savedAnswers,
+      practiceCorrections: practiceCorrections.slice()
+    };
+  }
+
+  async function saveAndExit() {
+    if (!started || finished) { location.href = "index.html"; return; }
+    const message = "Save and exit this attempt? Completed answers, writing, recordings, and AI reviews will be stored only in this browser so you can resume. The timer pauses while you are away. The currently open question restarts unless its correction is open or it is a writing/review screen.";
+    if (!confirm(message)) return;
+    const quit = $("#exam-quit");
+    const nextWasDisabled = nextBtn.disabled;
+    const wasTransitioning = transitioning;
+    quit.disabled = true;
+    nextBtn.disabled = true;
+    transitioning = true;
+    syncRemaining();
+    stopModuleTimer();
+    try {
+      await AttemptStore.save(buildCheckpoint());
       cleanupCurrent();
       location.href = "index.html";
+    } catch (e) {
+      quit.disabled = false;
+      nextBtn.disabled = nextWasDisabled;
+      transitioning = wasTransitioning;
+      if (!feedbackActive && viewState === "screen") resumeModuleTimer();
+      alert("This attempt could not be saved because browser storage is full or a recording could not be read. You are still in the attempt. Free some browser storage and try Save and exit again.");
     }
-  });
+  }
+
+  function resumeExam() {
+    const saved = AttemptStore.get(attemptId);
+    if (!saved) { showWelcome(); return; }
+    let checkpoint;
+    try { checkpoint = AttemptStore.hydrate(saved); }
+    catch (e) {
+      alert("The saved attempt could not be read. Its checkpoint has been kept so you can free storage or discard it from the dashboard.");
+      return;
+    }
+    answers = checkpoint.answers || {};
+    practiceCorrections = Array.isArray(checkpoint.practiceCorrections) ? checkpoint.practiceCorrections.slice() : [];
+    modules.forEach(entry => {
+      entry.screens = null;
+      entry.route = checkpoint.routes && ["standard", "challenge"].includes(checkpoint.routes[entry.module.id]) ? checkpoint.routes[entry.module.id] : null;
+    });
+    moduleIndex = Number.isInteger(checkpoint.moduleIndex) ? Math.max(0, Math.min(modules.length - 1, checkpoint.moduleIndex)) : 0;
+    currentEntry = modules[moduleIndex];
+    prepareEntry(currentEntry);
+    screenIndex = Number.isInteger(checkpoint.screenIndex) ? Math.max(0, Math.min(currentEntry.screens.length - 1, checkpoint.screenIndex)) : 0;
+    remaining = Math.max(0, Number(checkpoint.remaining) || 0);
+    resumeDraft = checkpoint.draft || null;
+    feedbackActive = false;
+    transitioning = false;
+    finished = false;
+    started = true;
+    current = null;
+    const view = ["screen", "directions", "moduleComplete"].includes(checkpoint.view) ? checkpoint.view : "directions";
+    if (view === "moduleComplete") {
+      finishModule(false);
+    } else if (view === "directions") {
+      showDirection();
+    } else {
+      const restoreFeedback = !!checkpoint.resumeFeedback;
+      startModule(currentEntry, { screenIndex: screenIndex, remaining: remaining });
+      if (restoreFeedback && current) showPracticeFeedback(current.screen);
+    }
+  }
+
+  $("#exam-quit").addEventListener("click", saveAndExit);
 
   // Small read-only helpers are useful for smoke tests and future maintenance.
   if (typeof window !== "undefined") window.ExamUtils = { formatTime: formatTime, levelFor: levelFor };

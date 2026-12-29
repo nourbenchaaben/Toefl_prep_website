@@ -19,6 +19,21 @@
     $("#global-progress").textContent = `${done}/${Store.allLessonsCount()} lessons`;
   }
 
+  let latestCheckpoint = null;
+
+  function renderResume() {
+    const panel = $("#resume-panel");
+    const saved = AttemptStore.latest();
+    latestCheckpoint = saved;
+    panel.classList.toggle("hidden", !saved);
+    if (!saved) return;
+    $("#resume-title").textContent = "Resume: " + (saved.title || saved.modeTitle || "saved attempt");
+    const when = saved.savedAt ? new Date(saved.savedAt).toLocaleString() : "recently";
+    $("#resume-meta").textContent = (saved.modeTitle || "Practice attempt") + " · " + (saved.answerCount || 0) +
+      " completed answers · Saved " + when + ". Your timer is paused; the open question restarts unless its correction is open.";
+    $("#resume-action").href = AttemptStore.urlFor(saved);
+  }
+
   function setLocked(link, locked) {
     link.setAttribute("aria-disabled", locked ? "true" : "false");
     link.classList.toggle("is-locked", locked);
@@ -139,7 +154,22 @@
         analysis.corrections.forEach(correction => {
           const item = el("article", "correction-item");
           item.appendChild(el("h4", "", (correction.correct ? "✓ " : "↻ ") + correction.title));
-          if (!correction.correct) item.appendChild(el("p", "", "Your answer: " + correction.given + (correction.expected ? " · Expected: " + correction.expected : "")));
+          if (!correction.correct && Array.isArray(correction.wordErrors) && correction.wordErrors.length) {
+            const reviewLine = el("p", "exam-results-word-corrections");
+            correction.wordErrors.forEach((error, index) => {
+              if (index) reviewLine.appendChild(document.createTextNode("; "));
+              const review = el("span", "exam-results-word-correction");
+              review.appendChild(document.createTextNode(error.prefix));
+              review.appendChild(el("span", "exam-word-given", error.given || "blank"));
+              review.appendChild(el("span", "exam-word-arrow", " → "));
+              review.appendChild(el("span", "exam-word-expected", error.expected));
+              review.title = "Your answer: " + error.prefix + (error.given || "blank") + " · Correct word: " + error.prefix + error.expected;
+              reviewLine.appendChild(review);
+            });
+            item.appendChild(reviewLine);
+          } else if (!correction.correct) {
+            item.appendChild(el("p", "", "Your answer: " + correction.given + (correction.expected ? " · Expected: " + correction.expected : "")));
+          }
           item.appendChild(el("p", "feedback-tip", "TOEFL tip: " + PerformanceAnalyzer.taskTip(correction.taskId)));
           corrections.appendChild(item);
         });
@@ -154,9 +184,16 @@
     document.querySelectorAll("[data-page]").forEach(link => link.classList.toggle("on", link.dataset.page === page));
   }
 
+  $("#resume-discard").addEventListener("click", () => {
+    if (!latestCheckpoint) return;
+    if (!confirm("Discard this saved attempt? Its completed answers, writing, recordings, and AI reviews will be removed from this browser.")) return;
+    AttemptStore.remove(latestCheckpoint.id);
+    renderResume();
+  });
+
   $("#reset-link").addEventListener("click", event => {
     event.preventDefault();
-    if (confirm("Reset all level-test, lesson, mock, final-test, and correction history on this device?")) {
+    if (confirm("Reset all level-test, lesson, mock, final-test, correction history, and saved attempt checkpoints on this device?")) {
       Store.reset();
       location.reload();
     }
@@ -176,6 +213,7 @@
   });
 
   renderHeaderNav();
+  renderResume();
   renderStats();
   renderJourney();
   const recommended = Store.recommendedLessons()[0];
