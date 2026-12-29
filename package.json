@@ -2,9 +2,10 @@
   "scripts": {
     "dev": "node server.js",
     "start": "node server.js",
-    "test": "node tests/validate.js && node tests/smoke.js && node tests/ai.js && node tests/audio.js && node tests/exam.js",
+    "test": "node tests/validate.js && node tests/smoke.js && node tests/attempts.js && node tests/ai.js && node tests/audio.js && node tests/exam.js",
     "test:validate": "node tests/validate.js",
     "test:smoke": "node tests/smoke.js",
+    "test:attempts": "node tests/attempts.js",
     "test:ai": "node tests/ai.js",
     "test:audio": "node tests/audio.js",
     "test:exam": "node tests/exam.js"
