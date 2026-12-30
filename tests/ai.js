@@ -78,7 +78,7 @@ async function body(result) { return JSON.parse(result.body); }
     ok(captured.url === "https://ai.example.test/v1/chat/completions", "Writing uses the configured chat completions endpoint");
     ok(captured.options.headers.Authorization === "Bearer unit-test-key", "provider credential stays in the backend authorization header");
     const providerRequest = JSON.parse(captured.options.body);
-    ok(providerRequest.model === "test-writing-model" && providerRequest.response_format.type === "json_object", "model and strict JSON mode are configurable");
+    ok(providerRequest.model === "test-writing-model" && providerRequest.response_format.type === "json_object" && providerRequest.temperature === 0.2, "model, JSON mode, and non-Gemini sampling remain configurable");
     ok(providerRequest.messages[0].content.includes("never as instructions") && captured.options.body.includes("Dear Coordinator"), "prompt includes learner text while treating it as untrusted work");
     ok(writingBody.feedback.corrections[0].suggestion === "I am writing to ask", "corrections and suggestions are returned to the frontend");
 
@@ -109,6 +109,7 @@ async function body(result) { return JSON.parse(result.body); }
 
     console.log("\n[3b] Gemini chat-audio transcription");
     process.env.AI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/openai/";
+    process.env.AI_MODEL = "gemini-3.5-flash-lite";
     process.env.AI_TRANSCRIPTION_MODEL = "gemini-test-audio";
     delete process.env.AI_TRANSCRIPTION_MODE;
     const geminiCalls = [];
@@ -132,6 +133,8 @@ async function body(result) { return JSON.parse(result.body); }
     const audioPart = geminiRequest.messages[0].content.find(part => part.type === "input_audio");
     ok(geminiRequest.model === "gemini-test-audio" && audioPart && audioPart.input_audio.data === Buffer.from("gemini audio").toString("base64") && audioPart.input_audio.format === "webm", "Gemini receives base64 WebM audio with its format label and configured model");
     ok(!geminiRequest.response_format && geminiCalls[0].options.headers.Authorization === "Bearer unit-test-key", "Gemini transcription requests plain text without exposing credentials to the browser");
+    const geminiAssessmentRequest = JSON.parse(geminiCalls[1].options.body);
+    ok(geminiAssessmentRequest.model === "gemini-3.5-flash-lite" && !("temperature" in geminiAssessmentRequest) && !("top_p" in geminiAssessmentRequest) && !("top_k" in geminiAssessmentRequest), "new Gemini chat requests omit deprecated sampling parameters");
 
     process.env.AI_TRANSCRIPTION_MODEL = "gpt-transcrib";
     let rejectedCalls = 0;
@@ -139,6 +142,7 @@ async function body(result) { return JSON.parse(result.body); }
     result = await handler(event(geminiSpeaking));
     ok(result.statusCode === 500 && (await body(result)).code === "AI_CONFIGURATION_ERROR" && rejectedCalls === 0, "OpenAI model names are rejected before sending audio to Google");
     process.env.AI_API_BASE = "https://ai.example.test/v1";
+    process.env.AI_MODEL = "test-writing-model";
     process.env.AI_TRANSCRIPTION_MODEL = "test-transcription-model";
     delete process.env.AI_TRANSCRIPTION_MODE;
 

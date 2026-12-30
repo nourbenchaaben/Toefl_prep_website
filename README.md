@@ -121,13 +121,13 @@ Example settings (the model names are documentation examples, not a guarantee of
 
 ```dotenv
 AI_API_BASE=https://generativelanguage.googleapis.com/v1beta/openai/
-AI_MODEL=gemini-helium
-AI_TRANSCRIPTION_MODEL=gemini-helium
+AI_MODEL=gemini-3.5-flash-lite
+AI_TRANSCRIPTION_MODEL=gemini-3.5-flash-lite
 AI_TRANSCRIPTION_MODE=chat_input_audio
 AI_JSON_MODE=json_object
 ```
 
-Set `AI_MODEL` and `AI_TRANSCRIPTION_MODEL` to models available to your key that support the required chat, JSON, and audio features. Do not use an OpenAI `gpt-*` transcription model with the Google base URL. Google labels its OpenAI-library compatibility as beta; a live request with your key is still required to verify the configuration. If transcription succeeds but assessment fails, check `AI_MODEL` and `AI_JSON_MODE` separately.
+Set `AI_MODEL` and `AI_TRANSCRIPTION_MODEL` to models available to your key that support the required chat, JSON, and audio features. Do not use an OpenAI `gpt-*` transcription model with the Google base URL. For Google Gemini base URLs, chat requests omit `temperature`, `top_p`, and `top_k`; other providers retain the existing `temperature: 0.2` default. This follows Google’s guidance for Gemini 3.5 and newer models without relying on brittle model-alias detection. Google labels its OpenAI-library compatibility as beta; a live request with your key is still required to verify the configuration. If transcription succeeds but assessment fails, check `AI_MODEL` and `AI_JSON_MODE` separately.
 
 ## Optional on-device performance analysis
 

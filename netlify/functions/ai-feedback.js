@@ -126,9 +126,11 @@ async function chatJSON(system, user) {
   };
   const body = {
     model: process.env.AI_MODEL || "gpt-4o-mini",
-    temperature: 0.2,
     messages: [{ role: "system", content: system }, { role: "user", content: user }]
   };
+  // Current Gemini guidance deprecates sampling parameters. Omit them for
+  // Google bases rather than relying on brittle model-alias checks.
+  if (!isGeminiBase()) body.temperature = 0.2;
   if ((process.env.AI_JSON_MODE || "json_object") !== "off") body.response_format = { type: "json_object" };
   const response = await providerFetch(apiBase() + "/chat/completions", {
     method: "POST", headers: headers, body: JSON.stringify(body)
