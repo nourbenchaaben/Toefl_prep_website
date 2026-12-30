@@ -102,15 +102,32 @@ Copy `.env.example` for local use or set the variables in the hosting provider�
 | --- | --- |
 | `AI_API_KEY` | Required backend provider credential; never shipped to the browser. |
 | `AI_API_BASE` | OpenAI-compatible API base; defaults to `https://api.openai.com/v1`. |
-| `AI_MODEL` | Chat assessment model. |
-| `AI_TRANSCRIPTION_MODEL` | Audio transcription model. |
+| `AI_MODEL` | Chat assessment model; use a model supported by the configured provider. |
+| `AI_TRANSCRIPTION_MODEL` | Audio transcription or audio-capable chat model. |
+| `AI_TRANSCRIPTION_MODE` | `audio_transcriptions` or `chat_input_audio`. Leave unset for automatic selection; Google AI Studio bases use `chat_input_audio`. |
 | `AI_JSON_MODE` | `json_object` by default; set `off` only for a compatible provider that cannot use JSON mode. |
 | `AI_ALLOWED_ORIGIN` | Recommended exact site origin, without a trailing slash. Leave unset only for local same-origin testing. |
 | `PORT` | Optional local server port; defaults to `8000`. |
 
-The provider must support `/chat/completions` and `/audio/transcriptions`. No live provider verification is performed by the test suite.
+The default OpenAI transcription mode requires `/audio/transcriptions`. Assessment always uses `/chat/completions`; Gemini chat-audio mode also uses that route for transcription. No live provider verification is performed by the test suite.
 
 For Netlify, `netlify.toml` publishes the static root, registers `netlify/functions`, and routes `/api/ai-feedback` to the function. Set the environment variables in Netlify before enabling AI for users. GitHub Pages and other static-only hosts retain the non-AI fallback.
+
+### Google Gemini
+
+Google’s OpenAI-compatible documentation demonstrates audio input through `/chat/completions` with an `input_audio` content part, rather than the OpenAI `/audio/transcriptions` route. The backend automatically selects this `chat_input_audio` mode when `AI_API_BASE` has the host `generativelanguage.googleapis.com`. It can also be selected explicitly.
+
+Example settings (the model names are documentation examples, not a guarantee of availability for every key):
+
+```dotenv
+AI_API_BASE=https://generativelanguage.googleapis.com/v1beta/openai/
+AI_MODEL=gemini-3.5-flash-lite
+AI_TRANSCRIPTION_MODEL=gemini-3.5-flash-lite
+AI_TRANSCRIPTION_MODE=chat_input_audio
+AI_JSON_MODE=json_object
+```
+
+Set `AI_MODEL` and `AI_TRANSCRIPTION_MODEL` to models available to your key that support the required chat, JSON, and audio features. Do not use an OpenAI `gpt-*` transcription model with the Google base URL. For Google Gemini base URLs, chat requests omit `temperature`, `top_p`, and `top_k`; other providers retain the existing `temperature: 0.2` default. This follows Google’s guidance for Gemini 3.5 and newer models without relying on brittle model-alias detection. Google labels its OpenAI-library compatibility as beta; a live request with your key is still required to verify the configuration. If transcription succeeds but assessment fails, check `AI_MODEL` and `AI_JSON_MODE` separately.
 
 ## Optional on-device performance analysis
 

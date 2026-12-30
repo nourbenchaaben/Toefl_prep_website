@@ -61,6 +61,41 @@ function apiBase() {
   return (process.env.AI_API_BASE || "https://api.openai.com/v1").replace(/\/+$/, "");
 }
 
+function isGeminiBase() {
+  try { return new URL(apiBase()).hostname === "generativelanguage.googleapis.com"; }
+  catch (error) { return false; }
+}
+
+function transcriptionMode() {
+  const configured = (process.env.AI_TRANSCRIPTION_MODE || "").trim().toLowerCase();
+  if (!configured) return isGeminiBase() ? "chat_input_audio" : "audio_transcriptions";
+  if (configured !== "audio_transcriptions" && configured !== "chat_input_audio") {
+    throw new HttpError(500, "AI_CONFIGURATION_ERROR", "AI_TRANSCRIPTION_MODE must be audio_transcriptions or chat_input_audio.");
+  }
+  return configured;
+}
+
+function statusLabel(response) {
+  const status = response && Number(response.status);
+  return Number.isFinite(status) && status > 0 ? " (HTTP " + status + ")" : "";
+}
+
+async function readProviderJSON(response, label) {
+  try { return await response.json(); }
+  catch (error) {
+    throw new HttpError(502, "AI_PROVIDER_ERROR", label + " returned an unreadable response" + statusLabel(response) + ".");
+  }
+}
+
+function messageText(content) {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) return content.map(part => {
+    if (typeof part === "string") return part;
+    return part && typeof part.text === "string" ? part.text : "";
+  }).join("");
+  return content && typeof content.text === "string" ? content.text : "";
+}
+
 async function providerFetch(url, options, timeoutMs) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs || 90_000);
@@ -91,19 +126,18 @@ async function chatJSON(system, user) {
   };
   const body = {
     model: process.env.AI_MODEL || "gpt-4o-mini",
-    temperature: 0.2,
     messages: [{ role: "system", content: system }, { role: "user", content: user }]
   };
+  // Current Gemini guidance deprecates sampling parameters. Omit them for
+  // Google bases rather than relying on brittle model-alias checks.
+  if (!isGeminiBase()) body.temperature = 0.2;
   if ((process.env.AI_JSON_MODE || "json_object") !== "off") body.response_format = { type: "json_object" };
   const response = await providerFetch(apiBase() + "/chat/completions", {
     method: "POST", headers: headers, body: JSON.stringify(body)
   });
-  let data;
-  try { data = await response.json(); } catch (e) {
-    throw new HttpError(502, "AI_PROVIDER_ERROR", "The AI provider returned an unreadable response.");
-  }
-  if (!response.ok) throw new HttpError(502, "AI_PROVIDER_ERROR", "The AI provider rejected the request. Check the server configuration and usage limits.");
-  return parseJSONContent(data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content);
+  const data = await readProviderJSON(response, "The AI provider");
+  if (!response.ok) throw new HttpError(502, "AI_PROVIDER_ERROR", "The AI provider rejected the request" + statusLabel(response) + ". Check the server configuration and usage limits.");
+  return parseJSONContent(messageText(data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content));
 }
 
 function score(value) {
@@ -164,11 +198,56 @@ async function writingFeedback(data) {
   return { ok: true, feedback: feedback };
 }
 
+const AUDIO_EXTENSIONS = {
+  "audio/webm": "webm", "audio/ogg": "ogg", "audio/mp4": "m4a", "audio/mpeg": "mp3",
+  "audio/mp3": "mp3", "audio/wav": "wav", "audio/x-wav": "wav", "audio/aac": "aac",
+  "audio/flac": "flac", "audio/m4a": "m4a", "audio/opus": "ogg", "audio/aiff": "aiff"
+};
+
+function geminiTranscriptionModel() {
+  const model = (process.env.AI_TRANSCRIPTION_MODEL || "").trim();
+  if (!model) throw new HttpError(500, "AI_CONFIGURATION_ERROR", "Set AI_TRANSCRIPTION_MODEL to an audio-capable Gemini model available to your key.");
+  if (isGeminiBase() && /^gpt-/i.test(model)) {
+    throw new HttpError(500, "AI_CONFIGURATION_ERROR", "AI_TRANSCRIPTION_MODEL looks like an OpenAI model. Set it to an audio-capable Gemini model for the Google base URL.");
+  }
+  return model;
+}
+
+function geminiAudioFormat(safeMime) {
+  if (safeMime === "audio/opus") return "opus";
+  return AUDIO_EXTENSIONS[safeMime] || safeMime;
+}
+
+async function transcribeWithChat(audio, safeMime) {
+  const model = geminiTranscriptionModel();
+  const body = {
+    model: model,
+    messages: [{
+      role: "user",
+      content: [
+        { type: "text", text: "Transcribe the speech in this audio. Return only the transcript, without comments or extra formatting." },
+        // Use canonical format labels such as wav, mp3, webm, ogg, and m4a.
+        { type: "input_audio", input_audio: { data: audio.toString("base64"), format: geminiAudioFormat(safeMime) } }
+      ]
+    }]
+  };
+  const response = await providerFetch(apiBase() + "/chat/completions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + process.env.AI_API_KEY },
+    body: JSON.stringify(body)
+  }, 120_000);
+  const data = await readProviderJSON(response, "The transcription provider");
+  if (!response.ok) throw new HttpError(502, "TRANSCRIPTION_ERROR", "The transcription provider rejected the request" + statusLabel(response) + ". Check the Gemini model and audio configuration.");
+  const transcript = messageText(data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content);
+  if (!transcript.trim()) throw new HttpError(502, "INVALID_AI_RESPONSE", "The transcription provider returned an empty transcription.");
+  return text(transcript, "transcription", 20_000);
+}
+
 async function transcribe(audio, mimeType) {
   const safeMime = mimeType.split(";")[0].toLowerCase();
-  const extensions = { "audio/webm": "webm", "audio/ogg": "ogg", "audio/mp4": "m4a", "audio/mpeg": "mp3", "audio/wav": "wav", "audio/x-wav": "wav", "audio/aac": "aac", "audio/flac": "flac" };
-  const extension = extensions[safeMime];
+  const extension = AUDIO_EXTENSIONS[safeMime];
   if (!extension) throw new HttpError(400, "UNSUPPORTED_AUDIO", "This recording format is not supported. Try Chrome, Edge, Firefox, or Safari.");
+  if (transcriptionMode() === "chat_input_audio") return transcribeWithChat(audio, safeMime);
   const form = new FormData();
   form.append("file", new Blob([audio], { type: safeMime }), "response." + extension);
   form.append("model", process.env.AI_TRANSCRIPTION_MODEL || "gpt-4o-mini-transcribe");
@@ -178,12 +257,10 @@ async function transcribe(audio, mimeType) {
     headers: { Authorization: "Bearer " + process.env.AI_API_KEY },
     body: form
   }, 120_000);
-  let data;
-  try { data = await response.json(); } catch (e) {
-    throw new HttpError(502, "AI_PROVIDER_ERROR", "The transcription provider returned an unreadable response.");
-  }
-  if (!response.ok) throw new HttpError(502, "TRANSCRIPTION_ERROR", "The recording could not be transcribed. Check the server configuration and try again.");
-  return text(data && data.text, "transcription", 20_000);
+  const data = await readProviderJSON(response, "The transcription provider");
+  if (!response.ok) throw new HttpError(502, "TRANSCRIPTION_ERROR", "The recording could not be transcribed" + statusLabel(response) + ". Check the server configuration and try again.");
+  if (!data || typeof data.text !== "string" || !data.text.trim()) throw new HttpError(502, "INVALID_AI_RESPONSE", "The transcription provider returned an empty transcription.");
+  return text(data.text, "transcription", 20_000);
 }
 
 function words(value) {
